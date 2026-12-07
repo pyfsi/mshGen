@@ -118,7 +118,7 @@ the case is reloaded), including Make mesh and the mesh optimiser.
   page width below:
   - the airfoil as mshGen reads it: points, removed point, splines, camber line;
   - the root section in mesh coordinates;
-  - top view with the near-wake line;
+  - top view;
   - front view;
   - 3D view (drag to rotate; an image with view controls if the browser has no WebGL).
 - **Derived values** (below the plots): span, area, aspect ratio, taper, mean aerodynamic chord and
@@ -128,7 +128,7 @@ the case is reloaded), including Make mesh and the mesh optimiser.
   kept unless the airfoil changed.
 - **Block check**: runs live and shows every block that would be inverted or folded in a slice,
   so blockMesh can't fail on it. With mshGen's fixed exterior vertices, every trailing edge must
-  stay upstream of the near-wake line (see `../LIMITATIONS_ai.md` item 7).
+  stay upstream of the near-wake vertex 22 (see `../LIMITATIONS_ai.md` item 7).
 
 **2. Domain** (editable)
 - C-grid radius R/c (the block vertices follow it; optimise the cells again in step 4).
@@ -147,7 +147,7 @@ gradings are not set here (step 4).
   - **Delete** merges the two layers.
   - **Suggest slices** places them at the root, planform kinks, around the tip, and the far field.
   - **Scale the slices when the span changes** (in step 1), so the tip slice stays at the tip.
-- **Top view** of the half wing with the numbered slices, the aileron layers and the near-wake line.
+- **Top view** of the half wing with the numbered slices and the aileron layers.
 - Per layer: aileron cut-out layers, ARTIFICIOUS (first wing layers as patch `extra`).
 
 **3b. Airfoil blocking** (editable): the blocks in each slice.

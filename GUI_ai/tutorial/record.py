@@ -334,8 +334,8 @@ def scenario(r, url, login_png):
     r.shot("Step 1 · Planform", "The parameters make the planform: half-span 6 m, chords 1.2 / 0.6 m, constant "
            "chord up to 1 m, 5° sweep, twist 2 / −1°, 3° dihedral. Above: the mesh origin (COG).",
            TABS("Parameters"), also=[W_("COG x (m)")], where="right")
-    r.shot("Step 1 · Top and front view", "The planform with the <b>near-wake line</b> (every trailing edge must "
-           "stay upstream of it), and the heights along the span: dihedral and twist.",
+    r.shot("Step 1 · Top and front view", "The planform: leading and trailing edge and the rows of the planform "
+           "table, and the heights along the span: dihedral and twist.",
            HAS("Top view of the half wing"), also=[HAS("Front view")], where="left")
     r.do("T.tab('Table')", 2)
     r.shot("Step 1 · Planform table", "Or edit the table: y, chord, twist, dx (sweep), dz (dihedral), linear "

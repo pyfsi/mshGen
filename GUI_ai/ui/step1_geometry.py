@@ -13,7 +13,6 @@ import panel as pn
 import plotly.graph_objects as go
 
 from mshGen.tools_ai.airfoils import library as airfoils  # noqa: E402
-from mshGen.tools_ai.mesh import blockcheck  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: F401
 from mshGen.tools_ai.wing.planform import COLUMNS, Planform, describe, fit, place, section_params, stations_problems, surface  # noqa: E402
 from ui.airfoilpicker import AirfoilPicker  # noqa: E402
@@ -93,10 +92,6 @@ def top_view(case, slices=False):
         f.text(list(c.blocks.slice_locations), [xr[0] - pad] * len(c.blocks.slice_locations),
                text=[str(k) for k in range(len(c.blocks.slice_locations))], text_font_size="10px",
                text_align="center", text_baseline="bottom", text_color="#555555")
-    xw = blockcheck.near_wake_x(c)
-    if xw is not None:
-        f.line([0, c.blocks.slice_locations[-1]], [xw, xw], color="purple", line_dash="dotdash",
-               legend_label="near-wake end: TE must stay upstream")
     f.scatter(np.asarray(st)[:, 1], np.interp(np.asarray(st)[:, 1], ys, le[:, 0]), size=6,
               color=COLORS["le"], legend_label="planform table rows")
     f.y_range.flipped = True

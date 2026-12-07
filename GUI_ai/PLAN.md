@@ -119,7 +119,8 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
 - **Block check** (`tools_ai/mesh/blockcheck.py`, 0.1 s, live in step 1, on Save, before Build): every active block
   must be a counter-clockwise quadrilateral in every slice. It found the main geometric limit of mshGen:
   exterior vertices do not follow the sections, so the TE must stay upstream of the near-wake vertex
-  (LIMITATIONS_ai.md item 7). The top view shows that line.
+  (LIMITATIONS_ai.md item 7). The top view showed that line until 07.12.2026 (removed: confusing; blocks can be
+  added later to cope with it).
 - For M2 (domain, blocks): the block check is the basis for editing vertices and slices; the near-wake
   limit could be lifted by shifting exterior vertices per slice, but that needs mshGen changes.
 
