@@ -1065,37 +1065,71 @@ def growth_ratios(c, airfoil_file, model):
     return out
 
 
-def report(case, airfoil_file, model=None, t=None):
+YPLUS_TOL, YPLUS_TIP_TOL, GROWTH_TOL = 0.1, 0.25, 1.02     # y+ within 10 % (tip face 25 %), growth within 2 %
+
+
+def target_metrics(case, airfoil_file, model=None, t=None):
     '''
-    Rows {"metric", "value", "target", "ok"} of a mesh (case edges and layers) against the targets: the constraints
-    (y+, counts, cells, growth) and the quality terms. model: mshGen model of the case (its blocks are regraded).
+    The mesh's value for every target (cheap, about 0.1 s: no quality evaluation), each with ok (met or not):
+    {"yplus": {"median", "min", "max", "ok"} or None, "yplus_tip": {"value", "ok"} or None,
+     "chord": {"value", "ok"}, "span": {"value", "ok"} (3D only), "cells": {"value", "ok"},
+     "growth": {"value" (largest), "direction", "all": {direction: ratio}, "ok"}}
+    model: mshGen model of the case (its blocks are regraded to the case's edges).
     '''
     from mshGen.tools_ai.case.model import mshgen_mesh
     t = t or targets(case)
     model = model or mshgen_mesh(case, airfoil_file, upto="edges")
     set_model_edges(model, case)
+    out = {"yplus": None, "yplus_tip": None}
+    w = sizing.wall_yplus(case, airfoil_file, model)
+    if len(w["all"]):
+        med = float(np.median(w["all"]))
+        out["yplus"] = {"median": med, "min": float(w["all"].min()), "max": float(w["all"].max()),
+                        "ok": abs(med / t["yplus"] - 1) <= YPLUS_TOL}
+    if w["tip"]:
+        v = float(w["tip"][1])
+        out["yplus_tip"] = {"value": v, "ok": abs(v / t["yplus"] - 1) <= YPLUS_TIP_TOL}
+    nc = sum(int(case.meshing.edges[k][0]) for k in CHORD)
+    out["chord"] = {"value": nc, "ok": t["chord_min"] <= nc <= t["chord_max"]}
+    if case.dim == "3D":
+        ns = wing_cells(case)
+        out["span"] = {"value": ns, "ok": t["span_min"] <= ns <= t["span_max"]}
+    n = estimate.cell_count(case)
+    out["cells"] = {"value": n, "ok": n <= t["max_cells"]}
+    g = growth_ratios(case, airfoil_file, model)
+    worst = max(g, key=g.get)
+    out["growth"] = {"value": g[worst], "direction": worst, "all": g,
+                     "ok": all(v <= t["growth"] * GROWTH_TOL for v in g.values())}
+    return out
+
+
+def report(case, airfoil_file, model=None, t=None):
+    '''
+    Rows {"metric", "value", "target", "ok"} of a mesh (case edges and layers) against the targets: the constraints
+    (y+, counts, cells, growth; target_metrics) and the quality terms. model: mshGen model of the case (its blocks
+    are regraded).
+    '''
+    from mshGen.tools_ai.case.model import mshgen_mesh
+    t = t or targets(case)
+    model = model or mshgen_mesh(case, airfoil_file, upto="edges")
+    m = target_metrics(case, airfoil_file, model, t)
     rows = []
 
     def row(metric, value, target="", ok=None):
         rows.append({"metric": metric, "value": value, "target": target, "ok": ok})
-    w = sizing.wall_yplus(case, airfoil_file, model)
-    if len(w["all"]):
-        med = float(np.median(w["all"]))
-        row("y+ on the wing, median", med, "{:g}".format(t["yplus"]), abs(med / t["yplus"] - 1) <= 0.1)
-        row("y+ on the wing, min / max", "{:.3g} / {:.3g}".format(w["all"].min(), w["all"].max()))
-    if w["tip"]:
-        row("y+ on the tip face", float(w["tip"][1]), "{:g}".format(t["yplus"]), abs(w["tip"][1] / t["yplus"] - 1) <= 0.25)
-    nc = sum(int(case.meshing.edges[k][0]) for k in CHORD)
-    row("chordwise cells per side", nc, "{}-{}".format(t["chord_min"], t["chord_max"]),
-        t["chord_min"] <= nc <= t["chord_max"])
-    if case.dim == "3D":
-        ns = wing_cells(case)
-        row("spanwise cells on the wing", ns, "{}-{}".format(t["span_min"], t["span_max"]),
-            t["span_min"] <= ns <= t["span_max"])
-    n = estimate.cell_count(case)
-    row("cells", n, "<= {:,}".format(int(t["max_cells"])), n <= t["max_cells"])
-    for k, v in growth_ratios(case, airfoil_file, model).items():
-        row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]), v <= t["growth"] * 1.02)
+    if m["yplus"]:
+        row("y+ on the wing, median", m["yplus"]["median"], "{:g}".format(t["yplus"]), m["yplus"]["ok"])
+        row("y+ on the wing, min / max", "{:.3g} / {:.3g}".format(m["yplus"]["min"], m["yplus"]["max"]))
+    if m["yplus_tip"]:
+        row("y+ on the tip face", m["yplus_tip"]["value"], "{:g}".format(t["yplus"]), m["yplus_tip"]["ok"])
+    row("chordwise cells per side", m["chord"]["value"], "{}-{}".format(t["chord_min"], t["chord_max"]),
+        m["chord"]["ok"])
+    if "span" in m:
+        row("spanwise cells on the wing", m["span"]["value"], "{}-{}".format(t["span_min"], t["span_max"]),
+            m["span"]["ok"])
+    row("cells", m["cells"]["value"], "<= {:,}".format(int(t["max_cells"])), m["cells"]["ok"])
+    for k, v in m["growth"]["all"].items():
+        row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]), v <= t["growth"] * GROWTH_TOL)
     blocks = preview.slice_mesh(case, airfoil_file, 0, model)
     surf = preview.surface_cells(blocks)
     c0 = case.root_section()[0]

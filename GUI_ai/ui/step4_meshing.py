@@ -2,7 +2,8 @@
 step4_meshing.py: step 4 of the GUI, meshing
 
 Inputs:    mesh level (COARSE / MEDIUM / FINE: presets of the targets), the targets (y+, chordwise and spanwise cell
-           ranges, max growth ratio, max number of cells; editable), flow conditions (U, nu)
+           ranges, max growth ratio, max number of cells; editable), flow conditions (U, nu). Next to each target
+           the value of the current mesh (meshopt.target_metrics), updated after every change of the cells
 Optimiser: Optimise mesh (tools_ai/optimizer/meshopt.py, tools_ai/optimizer/mesh_optimiser.md) computes the cells and gradings of all edges
            (e00-e10) and of the spanwise layers from the targets; the result table compares the mesh before and
            after with the targets. Undo restores the previous cells and gradings.
@@ -13,6 +14,7 @@ Detailed analysis: every slice (quantities and warnings), measured cell sizes pe
            airfoil, wall-normal and wake distributions of the selected slice
 '''
 import copy
+import html
 import json
 
 import numpy as np
@@ -64,6 +66,14 @@ OPTIMISER_TEXT = "\n".join([
 
 def _json(case):
     return json.dumps(case.to_dict(), sort_keys=True)
+
+
+def _metric(text, ok, tip=""):
+    '''Value of the current mesh next to a target input: "mesh: <text>", green tick or red cross.'''
+    mark = ('<span style="color:#2ca02c">&#10004;</span>' if ok else
+            '<span style="color:#d62728">&#10008; not met</span>')
+    return '<span title="{}" style="font-size:12px;color:#444">mesh: {} {}</span>'.format(
+        html.escape(tip, quote=True), html.escape(text), mark)
 
 
 def _fmt(v):
@@ -319,7 +329,10 @@ class MeshingStep:
             "span_max": I(name="max", start=1, step=10, width=120),
             "max_cells": I(name="Max number of cells", start=1000, step=100000, width=240),
         }
-        self.span_row = pn.Row(self.tw["span_min"], self.tw["span_max"])
+        # values of the current mesh next to the targets (updated after every change of the cells or targets)
+        self.mw = {k: pn.pane.HTML("", align="end", margin=(5, 0, 12, 8), width=w)
+                   for k, w in (("yplus", 280), ("growth", 280), ("chord", 160), ("span", 160), ("cells", 280))}
+        self.span_row = pn.Row(self.tw["span_min"], self.tw["span_max"], self.mw["span"])
         self.level.param.watch(self.on_level, "value")
         self.preset_btn.on_click(self.on_presets)
         for w in self.tw.values():
@@ -381,9 +394,12 @@ class MeshingStep:
         self.inputs = pn.Column(
             pn.pane.Markdown("### Mesh level and targets"),
             pn.pane.Markdown("_The level sets the targets below (presets); they can be changed. **Optimise mesh** "
-                             "computes all cells and gradings from them._"),
-            pn.Row(self.level, self.preset_btn), self.tw["yplus"], self.tw["growth"],
-            pn.Row(self.tw["chord_min"], self.tw["chord_max"]), self.span_row, self.tw["max_cells"],
+                             "computes all cells and gradings from them. Next to each target: the current mesh "
+                             "(after Optimise mesh or edits of the tables), &#10004; met; hover for details._"),
+            pn.Row(self.level, self.preset_btn), pn.Row(self.tw["yplus"], self.mw["yplus"]),
+            pn.Row(self.tw["growth"], self.mw["growth"]),
+            pn.Row(self.tw["chord_min"], self.tw["chord_max"], self.mw["chord"]), self.span_row,
+            pn.Row(self.tw["max_cells"], self.mw["cells"]),
             pn.pane.Markdown("### Flow conditions (for y+)"), pn.Row(self.U, self.nu),
             pn.Row(self.opt_btn, self.opt_progress), self.undo_box, self.opt_card,
             width=540, sizing_mode="fixed", margin=(5, 40, 5, 10))
@@ -455,12 +471,14 @@ class MeshingStep:
         c.domain.mesh_level = event.new
         c.meshing.targets = None
         self._fill_setup()
+        self.update_metrics()
         self.app.changed()
         self.app.notify("info", "Targets set to the {} presets: Optimise mesh computes the cells".format(event.new))
 
     def on_presets(self, event):
         self.app.case.meshing.targets = None
         self._fill_setup()
+        self.update_metrics()
         self.app.changed()
 
     def on_target(self, event):
@@ -473,6 +491,7 @@ class MeshingStep:
         probs = meshopt.target_problems(c.meshing.targets, c.dim)
         if probs:
             self.app.notify("warning", "Targets: " + "; ".join(probs))
+        self.update_metrics()
         self.app.changed()
 
     def on_flow(self, event):
@@ -483,6 +502,7 @@ class MeshingStep:
             c.flow.U = float(self.U.value)
         if self.nu.value and self.nu.value > 0:
             c.flow.nu = float(self.nu.value)
+        self.update_metrics()                     # y+ depends on the flow
         self.app.changed()
         if self.auto.value:
             self.update_detail()
@@ -597,6 +617,41 @@ class MeshingStep:
             if jumps else [])
         self.count.object = "**Cells:** {:,} (max {:,})".format(estimate.cell_count(c),
                                                                  int(meshopt.targets(c)["max_cells"]))
+        self.update_metrics()
+
+    def update_metrics(self):
+        '''Values of the current mesh next to the target inputs (about 0.1 s).'''
+        c = self.app.case
+        for p in self.mw.values():
+            p.object = ""
+        try:
+            m = meshopt.target_metrics(c, self.app.airfoil_file, self.app.model())
+        except Exception as e:  # noqa: BLE001  (e.g. invalid blocks: shown by the block check)
+            self.mw["yplus"].object = '<span style="font-size:12px;color:#888">mesh: not evaluated ({})</span>'.format(
+                html.escape(type(e).__name__))
+            return
+        y, tip = m["yplus"], m["yplus_tip"]
+        if y:
+            text = "median {:.3g}".format(y["median"]) + (", tip face {:.3g}".format(tip["value"]) if tip else "")
+            self.mw["yplus"].object = _metric(
+                text, y["ok"] and (tip is None or tip["ok"]),
+                "y+ of the first cells on the wing (cell centre): median {:.3g}, min {:.3g}, max {:.3g}{}. Met: "
+                "median within {:g} %{}".format(y["median"], y["min"], y["max"],
+                                                "; first spanwise cell at the tip face {:.3g}".format(tip["value"])
+                                                if tip else "", 100 * meshopt.YPLUS_TOL,
+                                                ", tip face within {:g} %".format(100 * meshopt.YPLUS_TIP_TOL)
+                                                if tip else ""))
+        g = m["growth"]
+        self.mw["growth"].object = _metric(
+            "{:.3g} ({})".format(g["value"], g["direction"]), g["ok"],
+            "Largest ratio of neighbouring cells: " + ", ".join("{} {:.3g}".format(k, v) for k, v in g["all"].items()))
+        self.mw["chord"].object = _metric(str(m["chord"]["value"]), m["chord"]["ok"],
+                                          "chordwise cells per side (e03-e07)")
+        if "span" in m:
+            self.mw["span"].object = _metric(str(m["span"]["value"]), m["span"]["ok"],
+                                             "spanwise cells between the root and the tip")
+        self.mw["cells"].object = _metric("{:,}".format(m["cells"]["value"]), m["cells"]["ok"],
+                                          "estimated cell count (equals blockMesh's count)")
 
     def _changed(self):
         self.app.changed()

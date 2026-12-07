@@ -181,6 +181,11 @@ status of step 3b):
 - **Targets** (stored in the case, editable): y+ at the first cell centre, chordwise cells per side
   (min/max), spanwise cells on the wing (min/max), max growth ratio between neighbouring cells, max
   number of cells. **Reset to the level presets** restores them.
+- **Current mesh next to each target**: the value of the mesh as it is now (after Optimise mesh, Undo or
+  edits of the edge and layer tables), with ✔ met or ✖ not met: y+ median on the wing and at the tip
+  face, the largest growth ratio and its direction, the chordwise and spanwise counts, the cell count.
+  Hover for details (y+ min/max, growth per direction). Same values and tolerances as the optimiser's
+  result table (`meshopt.target_metrics`); they follow every change of the cells, targets and flow.
 - **Flow conditions** U and ν (for y+).
 - **Optimise mesh**: computes the cells and gradings of all edges (e00–e10) and of the spanwise layers
   from the targets, in 0.5–2 minutes, with the progress next to the button.
