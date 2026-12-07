@@ -15,10 +15,12 @@ import shutil
 import sys
 import tempfile
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(HERE))))  # parent of the mshGen repository: import mshGen.tools_ai
-from mshGen.tools_ai.airfoils import library as airfoils  # noqa: E402
+from mshGen.tools_ai.airfoils import library as airfoils, naca  # noqa: E402
 from mshGen.tools_ai.mesh import blockcheck, estimate  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: E402
 from mshGen.tools_ai.case.case import Case  # noqa: E402
@@ -51,7 +53,36 @@ def test_airfoil_data():
     '''Every library airfoil can be read and drawn (step 1) as mshGen reads it.'''
     for name in airfoils.names():
         a = airfoils.AirfoilData(name, airfoils.library_file(name))
-        assert len(a.points) > 10 and a.outline().shape[1] == 2 and 0.05 < a.max_thickness < 0.4, name
+        assert len(a.points) > 10 and a.outline().shape[1] == 2 and 0.03 < a.max_thickness < 0.4, name
+
+
+def test_naca():
+    '''Generic NACA airfoils: tables, mean lines, file format, names and refusals.'''
+    # the 65A fit reproduces the tabulated sections; 65A004 is 4 % thick
+    x = naca._X65A / 100.0
+    for t, (y, _) in naca._Y65A.items():
+        assert np.abs(100 * naca.thickness_65a(x, t / 100.0) - np.array(y)).max() < 1e-3, t
+    xx = np.linspace(0, 1, 20001)
+    assert abs(2 * naca.thickness_65a(xx, 0.04).max() - 0.04) < 1e-4
+    # 4-digit thickness at 30 % chord and the 23012 mean line (maximum 1.84 % at 15 % chord)
+    assert abs(2 * naca.thickness_4digit(0.3, 0.12) - 0.12) < 2e-4
+    zc, _ = naca.mean_line(xx, naca.parse("23012")[1])
+    assert abs(zc.max() - 0.0184) < 2e-4 and abs(xx[zc.argmax()] - 0.15) < 0.01
+    # file: TE -> upper -> LE -> lower -> TE, closed, no duplicate points (mshGen removes duplicates)
+    for d in ("0009", "2412", "23012", "23112", "65A004"):
+        p = naca.coordinates(d)
+        assert tuple(p[0]) == (1.0, 0.0) and tuple(p[-1]) == (1.0, 0.0) and p[1, 1] > 0 > p[-2, 1], d
+        assert not np.any(np.all(np.abs(np.diff(p, axis=0)) < 1e-12, axis=1)), d
+    # names: library designations give the library airfoil; NACA65A004 is offered; unsupported ones are refused
+    assert airfoils.naca_name("NACA 65A004") == "NACA65A004" and "NACA65A004" in airfoils.names_with_defaults()
+    assert airfoils.naca_name("0012") == "NACA0012" and airfoils.naca_designation("NACA0012") is None
+    assert airfoils.rules_name("NACA4412") == "NACA0020" and airfoils.rules_name("Mrev-v2") == "Mrev-v2"
+    for bad in ("6409", "65A210", "26012", "12", "Mrev"):     # chord line outside, cambered 65A, P, digits
+        try:
+            airfoils.naca_name(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad + " should be refused")
 
 
 def test_geometry_changes(cases):
@@ -103,7 +134,7 @@ def build(folder, openfoam):
 
 def test_new_wings(cases, openfoam=False):
     results = []
-    for name in airfoils.names():
+    for name in airfoils.names() + ["NACA0009", "NACA2412", "NACA23012", "NACA4412", "NACA65A010"]:
         if not airfoils.has_defaults(name):          # must be refused (mshGen's defaults cross)
             try:
                 geometry.new_wing_case("refused", name, cases_dir=cases)
@@ -112,7 +143,8 @@ def test_new_wings(cases, openfoam=False):
                 continue
             raise AssertionError("new wing with " + name + " should be refused")
         case = name.replace("-", "_") + "_wing"
-        geometry.new_wing_case(case, name, cases_dir=cases)
+        c = geometry.new_wing_case(case, name, cases_dir=cases)
+        assert not blockcheck.check(c, os.path.join(cases, case, "airfoil.txt")), name
         results.append((case, build(os.path.join(cases, case), openfoam)))
     # Too much sweep: the trailing edge passes the near-wake vertex -> block check must refuse it
     p = Planform(half_span=8, root_chord=1.5, tip_chord=0.6, kink_y=1.5, le_sweep_deg=25, twist_root_deg=2,
@@ -137,6 +169,8 @@ if __name__ == "__main__":
         print("OK    planform parameters <-> table, derived values")
         test_airfoil_data()
         print("OK    all library airfoils read and drawn")
+        test_naca()
+        print("OK    generic NACA airfoils: 65A tables, mean lines, file format, names, refusals")
         test_geometry_changes(cases)
         print("OK    span scaling, vertex recompute, edges kept/reset, 2D <-> 3D")
         for case, s in test_new_wings(cases, openfoam):

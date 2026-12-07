@@ -4,7 +4,8 @@ mshGen/tools_ai: tools around mshGen, without any GUI dependency. Imported as ms
 (tools_ai/mshgen_case.py) and the tests (GUI_ai/tests); the GUI imports from tools_ai, never the other way round.
 
   paths.py, mshgen_case.py   repository locations; command line for cases
-  airfoils/      library.py (airfoils offered, what mshGen does per name, airfoil data)
+  airfoils/      library.py (airfoils offered, what mshGen does per name, airfoil data),
+                 naca.py (generic NACA coordinates: 4-digit, 5-digit, symmetric 65A-series)
   case/          case.py (case.json), importer.py, geometry.py, mshgen_io.py, model.py, writer.py, templates/
   wing/          planform.py
   mesh/          blocks.py, blockcheck.py, estimate.py, preview.py, sizing.py

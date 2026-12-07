@@ -102,11 +102,15 @@ the case is reloaded), including Make mesh and the mesh optimiser.
   more cells than the maximum, mesh settings changed after the last build (not the test run, the
   description or the modules), a test run of an older mesh),
   ✖ error (geometry problems, invalid blocks), ○ not done yet (no mesh, no test run), ▶ running.
-- **New case**: either a **New wing** (library airfoil, default planform, mshGen defaults) or
+- **New case**: either a **New wing** (library airfoil or generic NACA, default planform, mshGen defaults) or
   **From example** (any script in `examples/`).
 
 **1. Geometry** (editable)
-- Case type 2D/3D, airfoil (mshGen library), mesh origin (COG).
+- Case type 2D/3D, airfoil, mesh origin (COG). Airfoils: mshGen's library (Mrev-v2, NACA0012, NACA2420,
+  FFA_W3_211), NACA65A004, or **Generic NACA ...**: type a designation and press Enter: 4-digit (2412),
+  5-digit (23012; reflexed mean line 23112) or symmetric 65A-series (65A004). The coordinates are
+  generated (`tools_ai/airfoils/naca.py`); sections whose straight LE-TE line leaves the contour (e.g. 4409)
+  are refused, because mshGen uses that line as the camber line for them.
 - Planform: either **Parameters** (half-span, root/tip chord, constant-chord part, LE sweep, twist at
   root and tip, dihedral), which generate the table, or the **Table** itself (station, y, chord,
   twist, dx, dz; insert or delete rows). Changing the span also scales the slices (option).
@@ -325,6 +329,7 @@ Same functions as the GUI (Anaconda module loaded):
 ```
 python tools_ai/mshgen_case.py list
 python tools_ai/mshgen_case.py new my_wing NACA0012           # new wing, default planform
+python tools_ai/mshgen_case.py new my_wing3 65A004            # new wing, generated NACA 65A004
 python tools_ai/mshgen_case.py import generate_mesh_NACA2420_RIGHT_WING.py my_wing2
 python tools_ai/mshgen_case.py validate my_wing
 python tools_ai/mshgen_case.py blocks my_wing                 # block check
@@ -422,7 +427,9 @@ earlier quality optimiser at a fixed cell count (`tools_ai/quality/quality.py`, 
 **test_m1:**
 - Planform parameters ↔ table.
 - Slices scaled with the span; vertex recompute (edges kept or reset); 2D ↔ 3D.
-- New wings for every usable airfoil, and a swept, tapered, twisted wing with dihedral, built with
+- Generic NACA airfoils: 65A tables reproduced, mean lines, file format, names, refused designations.
+- New wings for every usable airfoil (and generic NACA 0009, 2412, 23012, 4412, 65A010; block check
+  valid), and a swept, tapered, twisted wing with dihedral, built with
   blockMesh. The cell count must match the estimate.
 - A wing with too much sweep must be refused by the block check.
 
@@ -435,6 +442,7 @@ The GUI_ai folder holds only the interface; everything without a GUI dependency 
 - `run_gui.sh`: launcher
 - `ui/`:
   - `common.py`, `vertexpanel.py`, `view3d.py` (3D views: WebGL probe, server-rendered images)
+  - `airfoilpicker.py` (airfoil choice: library, NACA presets, generic NACA designation)
   - `step1_geometry.py`, `step2_domain.py`, `step3_blocks.py` (3a slicing, 3b blocking)
   - `step4_meshing.py`
   - `build.py` (step 5)

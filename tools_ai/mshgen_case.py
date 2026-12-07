@@ -6,7 +6,8 @@ Usage (Anaconda module loaded):
     python tools_ai/mshgen_case.py import <example.py> <case_name> [--overwrite]
     python tools_ai/mshgen_case.py validate <case>
     python tools_ai/mshgen_case.py write <case>
-    python tools_ai/mshgen_case.py new <case_name> <airfoil>    (new wing: library airfoil, default planform)
+    python tools_ai/mshgen_case.py new <case_name> <airfoil>    (new wing: library airfoil or NACA designation, e.g.
+                                                      4412, 23012, 65A004; default planform)
     python tools_ai/mshgen_case.py blocks <case>                (block check: inverted/folded blocks)
     python tools_ai/mshgen_case.py build <case> [--images] [--force]   (write + block check + Allrun.pre)
     python tools_ai/mshgen_case.py check <case>                 (checkMesh summary)

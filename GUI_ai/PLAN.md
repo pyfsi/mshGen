@@ -45,7 +45,7 @@ GUI_ai/                    the interface only
   docs/                 tutorial video and its chapters
   ui/                   common.py, vertexpanel.py, step1_geometry.py, step2_domain.py, step3_blocks.py,
                         step4_meshing.py, build.py, step6_simulation.py,
-                        quotes.py
+                        airfoilpicker.py, quotes.py
   tests/                test_m0.py: all examples reproduced through case.json; test_m1.py: geometry;
                         test_m2.py: domain and blocks; test_m3.py: preview against blockMesh;
                         test_m4.py: sizing helpers, automatic y+ 50 setup; test_m5.py: full chain in the app;
@@ -55,7 +55,8 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
   paths.py              locations inside the repository
   mshgen_case.py        command line: list / import / validate / write / new / blocks / build / check
   airfoils/
-    library.py          airfoil library, what mshGen does per airfoil name, airfoil data/splines (M1)
+    library.py          airfoil library, NACA presets, what mshGen does per airfoil name, airfoil data/splines (M1)
+    naca.py             generic NACA coordinates: 4-digit, 5-digit, symmetric 65A-series (e.g. 65A004)
   case/
     case.py             case schema <-> case.json
     importer.py         case from an example script (records the Mesh inputs, no meshing)
@@ -105,7 +106,8 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
 - Step 1 edits an in-memory copy of the case; **Save** writes case.json and all files, **Revert** reloads.
   Slow work (mshGen defaults, ~4 s) runs in a background thread.
 - Airfoil library (`tools_ai/airfoils/library.py`): Mrev-v2, NACA0012, NACA2420, FFA_W3_211; Mrev-v2_aileron only
-  via its examples (mshGen's default vertices cross for it). For each airfoil the GUI shows what mshGen
+  via its examples (mshGen's default vertices cross for it). Since 07.12.2026 also generic NACA airfoils
+  (`tools_ai/airfoils/naca.py`: 4-digit, 5-digit, symmetric 65A-series; NACA65A004 listed), see LIMITATIONS_ai.md item 18. For each airfoil the GUI shows what mshGen
   does with that name and which mesh_scale/levels have default resolutions.
 - Planform: parameters (half-span, root/tip chord, constant-chord part, LE sweep, twist root/tip,
   dihedral) generate the table; or edit the table directly (insert/delete rows). Changing the span

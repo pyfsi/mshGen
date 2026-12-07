@@ -1,16 +1,23 @@
 '''
 library.py: the airfoils the GUI offers, and what mshGen does for each of them
 
-mshGen selects built-in behaviour by airfoil *name* (LIMITATIONS_ai.md item 3), so the GUI only offers the
-name/file pairs that the example scripts use. New airfoils need changes in mshGen (LIMITATIONS_ai.md item 18).
+mshGen selects built-in behaviour by airfoil *name* (LIMITATIONS_ai.md item 3). Offered are:
+  - the name/file pairs that the example scripts use (LIBRARY, files in meshGeneration/airfoils);
+  - generic NACA sections (4-digit, 5-digit, symmetric 65A-series; tools_ai/airfoils/naca.py) named "NACA<designation>",
+    e.g. NACA4412 or NACA65A004. Their file is generated on first use into tools_ai/airfoils/generated/ (not in git;
+    a case keeps its own copy, airfoil.txt). mshGen treats them as airfoils without built-in rules (generic block
+    vertices and resolution, straight camber line), except NACA0020, which has built-in vertex positions.
+New airfoil files need changes in mshGen (LIMITATIONS_ai.md item 18).
 '''
 import hashlib
 import os
+import re
 
 import numpy as np
 from scipy.interpolate import splev, splprep
 
 from mshGen.tools_ai import paths
+from mshGen.tools_ai.airfoils import naca
 
 paths.enable_mshgen_import()
 import mshGen.meshGeneration.aero_functions as af  # noqa: E402
@@ -45,13 +52,60 @@ DEFAULT_TABLES = {
 }
 
 
+# Generic NACA sections listed in the GUI next to the library (any other designation can be typed in)
+NACA_PRESETS = ["NACA65A004"]
+GENERATED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "generated")
+
+
+def naca_designation(name):
+    '''Designation of a generated NACA airfoil name ("NACA65A004" -> "65A004"), None for library airfoils.'''
+    if name in LIBRARY or not re.match(r"NACA", str(name)):
+        return None
+    try:
+        d = naca.parse(name)[0]
+    except ValueError:
+        return None
+    return d if "NACA" + d == name else None
+
+
+def naca_name(designation):
+    '''
+    Airfoil name for a NACA designation typed by the user ("4412", "NACA 65A004", ...). Designations in the library
+    (NACA0012, NACA2420) give the library airfoil, whose name selects mshGen's built-in rules (NACA0012's point
+    order differs from generated files). Raises ValueError if the designation is not supported or its chord line
+    leaves the airfoil (see naca.chord_line_problem).
+    '''
+    name = naca.name_of(designation)
+    if name in LIBRARY:
+        return name
+    problem = naca.chord_line_problem(naca.coordinates(naca.parse(designation)[0]))
+    if problem:
+        raise ValueError("NACA " + naca.parse(designation)[0] + ": " + problem)
+    return name
+
+
+# mshGen rule set used for the defaults of generated NACA airfoils: NACA0020 gets mshGen's NACA interior vertex
+# positions and wake corrections of the exterior vertices, and otherwise behaves as a name without built-in rules
+# (file order as written, straight camber line, generic resolution), so the defaults match the mesh built later
+# under the airfoil's own name. mshGen's generic exterior vertices fold the upper near-wake block (14) for most
+# NACA sections.
+NACA_RULES = "NACA0020"
+
+
+def rules_name(name):
+    '''Name under which mshGen is asked for the default vertices and resolution of the airfoil.'''
+    return NACA_RULES if naca_designation(name) else name
+
+
 def available(name):
-    '''False for an optional airfoil whose file is not in meshGeneration/airfoils.'''
+    '''False for an optional airfoil whose file is not in meshGeneration/airfoils, or an unknown name.'''
+    if naca_designation(name):
+        return True
     return name in LIBRARY and (not LIBRARY[name].get("optional") or os.path.isfile(library_file(name)))
 
 
 def names():
-    return [n for n in LIBRARY if available(n)]
+    return [n for n in LIBRARY if available(n)] + NACA_PRESETS
 
 
 def has_defaults(name):
@@ -61,11 +115,37 @@ def has_defaults(name):
 
 def names_with_defaults():
     '''Airfoils that can be used for new wings or chosen in step 1 (mshGen's defaults work).'''
-    return [n for n in LIBRARY if available(n) and has_defaults(n)]
+    return [n for n in LIBRARY if available(n) and has_defaults(n)] + NACA_PRESETS
 
 
 def library_file(name):
-    return os.path.join(paths.AIRFOILS_DIR, LIBRARY[name]["file"])
+    '''Coordinate file of a library airfoil, or of a generic NACA airfoil (generated on first use).'''
+    d = naca_designation(name)
+    if d is None:
+        return os.path.join(paths.AIRFOILS_DIR, LIBRARY[name]["file"])
+    filename = os.path.join(GENERATED_DIR, name + ".txt")
+    if not os.path.isfile(filename):
+        os.makedirs(GENERATED_DIR, exist_ok=True)
+        tmp = filename + ".{}.tmp".format(os.getpid())
+        naca.write(d, tmp)
+        os.replace(tmp, filename)              # atomic: parallel sessions never read a half-written file
+    return filename
+
+
+def source(name):
+    '''Where the airfoil comes from, as stored in case.json (airfoil.source).'''
+    d = naca_designation(name)
+    if d:
+        return "generated: tools_ai/airfoils/naca.py, NACA " + d
+    return "meshGeneration/airfoils/" + LIBRARY[name]["file"]
+
+
+def info(name):
+    '''Description and the examples using the airfoil (dict as LIBRARY values).'''
+    d = naca_designation(name)
+    if d:
+        return dict(description=naca.describe(d), examples=[])
+    return LIBRARY.get(name, {})
 
 
 def file_hash(filename):
@@ -100,6 +180,13 @@ def support(name):
     order = "first half of the points is reversed" if name in ("NACA0012", "Mrev-v2_aileron") else "as in the file"
     camber = ("spline through built-in control points" if name in ("Mrev-v2", "FFA_W3_211", "AP2")
               else "straight line from LE to TE")
+    if naca_designation(name):
+        return [("point clean-up", "none needed (generated without duplicate points)"),
+                ("point order", "as in the file (generated: TE -> upper -> LE -> lower -> TE)"),
+                ("camber line", "straight line from LE to TE"),
+                ("default airfoil vertices", "built-in NACA positions (mshGen's " + NACA_RULES + " rules)"),
+                ("default exterior vertices", "built-in NACA wake corrections (mshGen's " + NACA_RULES + " rules)"),
+                ("default resolution/grading", "generic set tuned for R = 10c")]
     interior = ("built-in positions for " + name
                 if name in ("NACA0012", "Mrev-v2", "NACA2420", "NACA0020", "AP2", "AP2_aileron", "AP2_H_tail",
                             "AP2_V_tail", "AP2_elevator", "AP2_rudder") else "generic positions")

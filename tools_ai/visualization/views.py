@@ -29,7 +29,7 @@ def wall_patch_names(case):
 def image_spec(case, airfoil_file):
     '''Dictionary for images.json.'''
     st = case.wing_stations or [[0, 0, 1.0, 0, 0, 0]]
-    a = airfoils.AirfoilData(case.airfoil.name, airfoil_file) if case.airfoil.name in airfoils.LIBRARY else None
+    a = airfoils.AirfoilData(case.airfoil.name, airfoil_file) if airfoils.available(case.airfoil.name) else None
     outline = a.outline() if a else np.loadtxt(airfoil_file)
     x, z = place(outline, *section_params(st, 0.0), case.cog)
     i_le, i_te = int(np.argmin(x)), int(np.argmax(x))

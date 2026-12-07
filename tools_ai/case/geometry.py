@@ -75,7 +75,7 @@ def mshgen_defaults(case, airfoil_file):
             wing_file = os.path.join(tmp, "wing.txt")
             mshgen_io.write_wing(case.wing_stations, wing_file)
         # Slices and layers do not influence the defaults (generate_default uses the root section only)
-        return mshgen_io.generate_defaults(case.airfoil.name, airfoil_file, case.wing.name, wing_file, case.dim,
+        return mshgen_io.generate_defaults(airfoils.rules_name(case.airfoil.name), airfoil_file, case.wing.name, wing_file, case.dim,
                                            [float(v) for v in case.cog], [0.0, 1.0], [1], [1.0], None,
                                            float(case.domain.mesh_scale), defaults_level(case))
     finally:
@@ -158,7 +158,12 @@ def set_dim(case, dim, memory):
 
 # ---------------- new case ---------------- #
 def new_wing_case(name, airfoil_name, cases_dir=paths.CASES_DIR, planform=None, overwrite=False):
-    '''New 3D wing case with an airfoil of the library, a straight-tapered planform and mshGen defaults.'''
+    '''
+    New 3D wing case with an airfoil of the library or a generic NACA airfoil (name "NACA4412" or a designation such
+    as "65A004"), a straight-tapered planform and mshGen defaults.
+    '''
+    if not airfoils.available(airfoil_name):
+        airfoil_name = airfoils.naca_name(airfoil_name)     # ValueError if not a supported NACA designation
     folder = os.path.join(cases_dir, name)
     if os.path.exists(os.path.join(folder, "case.json")) and not overwrite:
         raise FileExistsError("Case already exists: " + folder)
@@ -170,7 +175,7 @@ def new_wing_case(name, airfoil_name, cases_dir=paths.CASES_DIR, planform=None, 
         description="New wing case created with the mshGen GUI.",
         dim="3D",
         cog=[0.25 * p.root_chord, 0.0, 0.0],
-        airfoil=Airfoil(name=airfoil_name, file="airfoil.txt", source=os.path.relpath(src, paths.MSHGEN_DIR)),
+        airfoil=Airfoil(name=airfoil_name, file="airfoil.txt", source=airfoils.source(airfoil_name)),
         wing=Wing(name="WING", stations=p.to_stations(), planform=p.to_dict()),
         domain=Domain(mesh_scale=airfoils.default_mesh_scale(airfoil_name), mesh_level="COARSE"),
         blocks=Blocks(slice_locations=slices),

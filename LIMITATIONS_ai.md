@@ -102,10 +102,19 @@ code (and, where stated, in a run); "suspected" means read in the code but not r
 
 ## GUI (`GUI_ai/`)
 
-18. **Only mshGen's existing airfoils (decision 17.11.2026).** The GUI offers the airfoil name/file
-    pairs used by the example scripts (`tools_ai/airfoils/library.py`): Mrev-v2, NACA0012, NACA2420,
-    FFA_W3_211 and AP2 for new wings and in step 1 (AP2 only where `AP2_airfoil.txt` is present: the
-    AP2 files are not in the repository); Mrev-v2_aileron only through its example cases. New
+18. **Only mshGen's existing airfoils and generic NACA sections (decisions 17.11.2026, 07.12.2026).** The GUI
+    offers the airfoil name/file pairs used by the example scripts (`tools_ai/airfoils/library.py`): Mrev-v2,
+    NACA0012, NACA2420, FFA_W3_211 and AP2 for new wings and in step 1 (AP2 only where `AP2_airfoil.txt` is
+    present: the AP2 files are not in the repository); Mrev-v2_aileron only through its example cases.
+    Generic NACA sections are generated (`tools_ai/airfoils/naca.py`: 4-digit, 5-digit standard/reflexed,
+    symmetric 65A-series such as 65A004, interpolated from the tabulated 65A006-65A015 sections) and named
+    `NACA<designation>`. mshGen has no rules for these names (straight camber line, generic resolution); its
+    default vertices are taken from its `NACA0020` rules (NACA interior positions and wake corrections),
+    because its generic exterior vertices fold the upper near-wake block (14) for most NACA sections.
+    Sections whose straight LE-TE line leaves the contour (strong camber on a thin section, e.g. 4409, 6412)
+    are refused: the blocks inside the airfoil would fold. Thin sections (65A004) get a lower default cell
+    quality (max. non-orthogonality 84 deg with the default cells, against 67 deg for NACA0012): use the
+    optimisers of steps 3b and 4. Cambered 6-/6A-series sections are not supported. Other
     airfoil files cannot be added through the GUI yet, because mshGen selects point clean-up, camber
     line, default vertices and default resolution by the airfoil *name* (item 3). Adding an airfoil
     needs, in mshGen: a file in `meshGeneration/airfoils/` (TE → upper → LE → lower → TE, closed TE, no

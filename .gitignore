@@ -1,3 +1,6 @@
+# Generated NACA airfoil files (tools_ai/airfoils/naca.py; each case keeps its own copy)
+tools_ai/airfoils/generated/
+
 # Python
 __pycache__/
 *.pyc

@@ -16,6 +16,7 @@ from mshGen.tools_ai.airfoils import library as airfoils  # noqa: E402
 from mshGen.tools_ai.mesh import blockcheck  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: F401
 from mshGen.tools_ai.wing.planform import COLUMNS, Planform, describe, fit, place, section_params, stations_problems, surface  # noqa: E402
+from ui.airfoilpicker import AirfoilPicker  # noqa: E402
 from ui.common import COLORS, bfig, bokeh, note, table
 from ui.view3d import View3D, grid_patch
 
@@ -118,7 +119,8 @@ class GeometryStep:
         self._updating = False
 
         self.dim = pn.widgets.RadioButtonGroup(name="Dimension", options=["2D", "3D"], button_type="primary")
-        self.airfoil = pn.widgets.Select(name="Airfoil (mshGen library)", options=airfoils.names_with_defaults())
+        self.airfoil = AirfoilPicker("Airfoil (mshGen library or generic NACA)", on_change=self.on_airfoil,
+                                     on_error=lambda msg: self.app.notify("error", msg))
         self.airfoil_info = pn.pane.Markdown()
         self.support = pn.Column()
         self.cog_x = pn.widgets.FloatInput(name="COG x (m)", step=0.01)
@@ -142,7 +144,6 @@ class GeometryStep:
         self.view3d_box = pn.Column(sizing_mode="stretch_width")
 
         self.dim.param.watch(self.on_dim, "value")
-        self.airfoil.param.watch(self.on_airfoil, "value")
         self.cog_x.param.watch(self.on_cog, "value")
         self.cog_z.param.watch(self.on_cog, "value")
         for w in self.params.values():
@@ -153,7 +154,7 @@ class GeometryStep:
 
         self.inputs = pn.Column(
             pn.pane.Markdown("### Case type"), self.dim,
-            pn.pane.Markdown("### Airfoil"), self.airfoil, self.airfoil_info,
+            pn.pane.Markdown("### Airfoil"), self.airfoil.widget, self.airfoil_info,
             pn.Card(self.support, title="What mshGen does for this airfoil", collapsed=True),
             pn.pane.Markdown("### Mesh origin (COG)"), pn.Row(self.cog_x, self.cog_z),
             self.planform_box,
@@ -165,11 +166,7 @@ class GeometryStep:
         self._updating = True
         try:
             self.dim.value = c.dim
-            options = airfoils.names_with_defaults()
-            if c.airfoil.name not in options:       # e.g. Mrev-v2_aileron from its example (own vertices)
-                options = options + [c.airfoil.name]
-            self.airfoil.options = options
-            self.airfoil.value = c.airfoil.name
+            self.airfoil.set(c.airfoil.name)        # e.g. Mrev-v2_aileron from its example (own vertices) is added
             self.cog_x.value, self.cog_z.value = float(c.cog[0]), float(c.cog[2])
             self._fill_planform()
         finally:
@@ -218,15 +215,15 @@ class GeometryStep:
         self._changed(render=False)
         self.app.show_step()                        # the 3D view section exists in 3D only
 
-    def on_airfoil(self, event):
+    def on_airfoil(self, name):
         if self._updating:
             return
         c = self.app.case
-        c.airfoil.name = event.new
-        c.airfoil.source = "meshGeneration/airfoils/" + airfoils.LIBRARY[event.new]["file"]
-        self.app.set_airfoil_file(airfoils.library_file(event.new))
-        if not airfoils.has_defaults(event.new):
-            self.app.notify("warning", "mshGen's default block vertices do not work for " + event.new)
+        c.airfoil.name = name
+        c.airfoil.source = airfoils.source(name)
+        self.app.set_airfoil_file(airfoils.library_file(name))
+        if not airfoils.has_defaults(name):
+            self.app.notify("warning", "mshGen's default block vertices do not work for " + name)
         self._changed()
 
     def on_cog(self, event):
@@ -321,7 +318,7 @@ class GeometryStep:
 
     def render(self):
         c = self.app.case
-        info = airfoils.LIBRARY.get(c.airfoil.name, {})
+        info = airfoils.info(c.airfoil.name)
         self.airfoil_info.object = "{}  \nFile `{}`; used in examples: {}".format(
             info.get("description", "(not in the library)"), c.airfoil.source,
             ", ".join(info.get("examples", [])) or "-")

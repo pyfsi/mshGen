@@ -30,6 +30,7 @@ from mshGen.tools_ai import paths  # noqa: E402
 from ui import quotes  # noqa: E402
 from mshGen.tools_ai.case.case import Case, build_key, mesh_key  # noqa: E402
 from mshGen.tools_ai.case.writer import write_case  # noqa: E402
+from ui.airfoilpicker import AirfoilPicker, GENERIC  # noqa: E402
 from ui.build import BuildStep  # noqa: E402
 from ui.step4_meshing import MeshingStep  # noqa: E402
 from ui.step1_geometry import GeometryStep  # noqa: E402
@@ -72,7 +73,7 @@ class App:
         # Sidebar: new case
         self.new_mode = pn.widgets.RadioButtonGroup(options=["New wing", "From example"], value="New wing")
         self.new_name = pn.widgets.TextInput(name="Name", placeholder="e.g. my_wing")
-        self.new_airfoil = pn.widgets.Select(name="Airfoil", options=airfoils.names_with_defaults())
+        self.new_airfoil = AirfoilPicker("Airfoil", on_error=lambda msg: self.notify("error", msg))
         self.example_select = pn.widgets.Select(name="Example script", options=paths.list_examples(), visible=False)
         self.create_btn = pn.widgets.Button(name="Create case", button_type="success")
 
@@ -107,7 +108,7 @@ class App:
             header=[pn.Row(quote, self.undo_btn, self.redo_btn, sizing_mode="stretch_width", align="center")],
             sidebar=[self.case_select, pn.Row(self.save_btn, self.revert_btn), self.status, pn.layout.Divider(),
                      pn.pane.Markdown("**Steps**"), self.step, pn.layout.Divider(),
-                     pn.pane.Markdown("**New case**"), self.new_mode, self.new_name, self.new_airfoil,
+                     pn.pane.Markdown("**New case**"), self.new_mode, self.new_name, self.new_airfoil.widget,
                      self.example_select, self.create_btn, self.view3d.probe],
             main=[self.main], accent_base_color="#2c6e9b", header_background="#2c6e9b", sidebar_width=330)
         want_case = args.get("case", [b""])[0].decode()
@@ -395,6 +396,10 @@ class App:
         self.create_btn.disabled = True
         if self.new_mode.value == "New wing":
             airfoil = self.new_airfoil.value
+            if airfoil == GENERIC:
+                self.notify("warning", "Enter a NACA designation (e.g. 4412, 23012, 65A004) and press Enter")
+                self.create_btn.disabled = False
+                return
             fn = lambda: geometry.new_wing_case(name, airfoil)  # noqa: E731
         else:
             from mshGen.tools_ai.case.importer import case_from_example

@@ -317,7 +317,7 @@ def scenario(r, url, login_png):
     r.chapter("Step 1: Geometry")
     r.shot("Step 1 · Case type and airfoil", "A <b>3D</b> half wing (or a 2D section) and an airfoil of mshGen's "
            "library; the card tells what mshGen does with it.", L_("3D"),
-           also=[W_("Airfoil (mshGen library)"), CARD("What mshGen does for this airfoil")], where="right")
+           also=[W_("Airfoil (mshGen library or generic NACA)"), CARD("What mshGen does for this airfoil")], where="right")
     r.shot("Step 1 · The airfoil", "As mshGen reads it: the points, the removed point, the splines and the camber "
            "line. All plots: zoom with the wheel, click a legend entry to hide it.", HAS("as mshGen reads it"),
            where="left")
