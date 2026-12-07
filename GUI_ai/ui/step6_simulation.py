@@ -130,9 +130,18 @@ def render_top(case, wall, V, flow_dir, sections):
     sec = [[float(v) for v in sm.mesh_sections(case, y)] for y in ys]     # the wing as the mesh has it
     le = np.array([place(np.array([[0.0, 0.0]]), *p, case.cog)[0][0] for p in sec])
     te = np.array([place(np.array([[1.0, 0.0]]), *p, case.cog)[0][0] for p in sec])
-    fig = Figure(figsize=(13, 6.6))
+    # Layout from the shape of the plotted wing (equal axes): slender wings stacked, short wings side by side; the
+    # constrained layout keeps the titles and the colour bar apart
+    x0, x1 = float(min(le.min(), te.min())), float(max(le.max(), te.max()))
+    ratio = b2 / max(x1 - x0, 1e-9)
+    stacked = ratio >= 2.0
+    w_ax = 11.0 if stacked else 5.2                                     # width of one plot (inch)
+    h_ax = min(max(w_ax / ratio, 1.2), 5.5)
+    fig = Figure(figsize=(13, (2 * h_ax if stacked else h_ax) + 1.8), layout="constrained")
     FigureCanvasAgg(fig)
-    axes = fig.subplots(2, 1, sharex=True)
+    axes = fig.subplots(2, 1, sharex=True) if stacked else fig.subplots(1, 2, sharey=True)
+    fig.suptitle("Cp on the wing, flow downwards (black dots: reversed flow at the wall, x/c > {:g}; dashed: the "
+                 "section planes)".format(sm.NOSE), fontsize=10)
     cs = None
     for ax, (side, mask) in zip(axes, (("upper side", upper), ("lower side, seen from above", ~upper))):
         m = keep & mask
@@ -150,11 +159,13 @@ def render_top(case, wall, V, flow_dir, sections):
             ax.axvline(ysec, color="black", ls="--", lw=0.7)
         ax.set_xlim(0.0, b2)
         ax.set_aspect("equal")
+        ax.set_title(side, fontsize=10)
+    for ax in (axes if stacked else axes[:1]):              # flow downwards; side by side the x axis is shared
         ax.invert_yaxis()
+    for ax in (axes if stacked else axes[:1]):
         ax.set_ylabel("x (m)")
-        ax.set_title("Cp, {} (black dots: reversed flow at the wall, x/c > {:g}; dashed: the section planes)".format(
-            side, sm.NOSE), fontsize=10)
-    axes[-1].set_xlabel("y (m)")
+    for ax in (axes[-1:] if stacked else axes):
+        ax.set_xlabel("y (m)")
     if cs is not None:
         fig.colorbar(cs, ax=list(axes), shrink=0.9, format="%.2f", label="Cp")
     return _png(fig)

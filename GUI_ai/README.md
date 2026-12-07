@@ -291,7 +291,8 @@ about 1 s per iteration on 16 cores for 1.4 million cells)
     The share of the upper and lower
     side with reversed flow (chord- and span-weighted; the nose x/c < 0.05 is left out, where the
     attached flow runs forward from the stagnation point), and the wing seen from above: Cp on both
-    sides, reversed flow dotted, the section planes dashed.
+    sides, reversed flow dotted, the section planes dashed (the two sides stacked for slender wings,
+    side by side for short ones; the figure height follows the planform).
   - **Contours**: Cp and |U|/V in the section plane around the airfoil.
   - **Tip vortex** (3D): streamwise vorticity ω_x·c_tip/V with the in-plane velocity in two crossflow
     planes, 0.5 and 3 tip chords behind the most downstream trailing edge.
