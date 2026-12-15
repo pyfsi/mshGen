@@ -51,14 +51,16 @@ OPTIMISER_TEXT = "\n".join([
     "wall turns fast); the TE cell is as small as the LE cell.",
     "- Wake: starts with the TE cell and stays as fine as the airfoil cells up to the near-wake end; the cells at "
     "the wake line are as thin as at the wall.",
-    "- Spanwise: uniform on the wing, refined towards the tip.",
+    "- Spanwise: uniform on the wing, refined towards the tip and coarser again beyond it, within the max growth.",
     "- Beyond the tip (inside the extension of the airfoil contour): e08 starts with the wall-normal first cell at "
     "the contour and grows to the e07 cells inside.",
     "",
     "**Quality (optimised on the exact block mesh of the root and tip slices)**",
     "- Non-orthogonality: mean (weighted towards the airfoil), the worst 1 % of the faces, faces above 65 deg.",
     "- Size jumps between neighbouring cells above the max growth (also across block boundaries).",
-    "- Beyond the tip also inside the airfoil contour (weight 0.5), against the fit of the chordwise cells.",
+    "- Beyond the tip also inside the airfoil contour (weight 0.5), against the fit of the chordwise cells. The growth "
+    "inside these blocks is limited; the size jumps across their boundaries are only penalised and stay above the "
+    "max growth at the trailing edge.",
     "",
     "Variables: the outer-side gradings (grad2 of e01-e07), the wake gradings e09/e10; beyond the tip also e08 and "
     "grad1 of e03-e07. Takes 0.5-2 minutes. Details: tools_ai/optimizer/mesh_optimiser.md."])
@@ -644,7 +646,9 @@ class MeshingStep:
         g = m["growth"]
         self.mw["growth"].object = _metric(
             "{:.3g} ({})".format(g["value"], g["direction"]), g["ok"],
-            "Largest ratio of neighbouring cells: " + ", ".join("{} {:.3g}".format(k, v) for k, v in g["all"].items()))
+            "Largest ratio of neighbouring cells: " + "; ".join(
+                "{} {:.3g}{}".format(k, v, " (penalised by the optimiser, not part of met / not met)"
+                                     if k in meshopt.PENALISED else "") for k, v in g["all"].items()))
         self.mw["chord"].object = _metric(str(m["chord"]["value"]), m["chord"]["ok"],
                                           "chordwise cells per side (e03-e07)")
         if "span" in m:

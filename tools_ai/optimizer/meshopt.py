@@ -777,9 +777,9 @@ def eval_slices(case):
 
 def face_data(blocks, with_mask=False):
     '''Faces between cells of a slice (inside blocks and across block boundaries): non-orthogonality (deg), size
-    ratio of the two cells normal to the face (>= 1) and face centres (x, z); with_mask also a boolean array: the face
-    touches a block inside the airfoil contour (0-12).'''
-    no, ratio, cen, mask = [], [], [], []
+    ratio of the two cells normal to the face (>= 1) and face centres (x, z); with_mask also two boolean arrays: the face
+    touches a block inside the airfoil contour (0-12); the face is between two blocks.'''
+    no, ratio, cen, mask, across = [], [], [], [], []
     sides = []
     for b in blocks:
         inner = b["block"] < 13
@@ -795,6 +795,7 @@ def face_data(blocks, with_mask=False):
             ratio.append(np.maximum(r, 1 / r).ravel())
             cen.append((0.5 * (a + bb)).reshape(-1, 2))
             mask.append(np.full(o.size, inner))
+            across.append(np.zeros(o.size, bool))
         if C.shape[1] > 1:
             a, bb = P[:-1, 1:-1], P[1:, 1:-1]
             o, _ = _face_metrics(C[:, :-1], C[:, 1:], a, bb)
@@ -803,6 +804,7 @@ def face_data(blocks, with_mask=False):
             ratio.append(np.maximum(r, 1 / r).ravel())
             cen.append((0.5 * (a + bb)).reshape(-1, 2))
             mask.append(np.full(o.size, inner))
+            across.append(np.zeros(o.size, bool))
         for nodes, cc, size in _sides(P).values():
             sides.append((nodes, cc, size, inner))
     index = {}
@@ -832,8 +834,9 @@ def face_data(blocks, with_mask=False):
         ratio.append(np.maximum(r, 1 / r))
         cen.append(0.5 * (ni[:-1] + ni[1:]))
         mask.append(np.full(o.size, ii or ij))
+        across.append(np.ones(o.size, bool))
     out = np.concatenate(no), np.concatenate(ratio), np.concatenate(cen)
-    return out + (np.concatenate(mask),) if with_mask else out
+    return out + (np.concatenate(mask), np.concatenate(across)) if with_mask else out
 
 
 def wall_points(blocks):
@@ -884,7 +887,7 @@ class _Evaluator:
             blocks = preview.slice_mesh(c, self.f, k, self.model)
             if k != self.tip:
                 blocks = [b for b in blocks if b["block"] in EXTERIOR]
-            no, ratio, cen, inner = face_data(blocks, with_mask=True)
+            no, ratio, cen, inner, _ = face_data(blocks, with_mask=True)
             if k not in self.trees:
                 wp = wall_points(blocks)
                 chord = section_params(c.wing_stations or [[0, 0, 1.0, 0, 0, 0]], c.blocks.slice_locations[k])[0]
@@ -1036,13 +1039,37 @@ def correct_yplus(c, airfoil_file, model, geo, t):
 # ---------------------------------------------------------------------------------------------- #
 
 
-def growth_ratios(c, airfoil_file, model):
-    '''Largest growth ratios (neighbouring cells) by direction, from the edges and the exact root slice.'''
-    e = c.meshing.edges
+GROWTH_INTERIOR = "inside the contour beyond the tip, in the blocks"
+GROWTH_CONTOUR = "inside the contour beyond the tip, across block boundaries"
+PENALISED = (GROWTH_CONTOUR,)       # growth ratios that the optimiser penalises but cannot limit (no target met / not met)
 
-    def r(n, g):
-        n = int(n)
-        return max(g, 1 / g) ** (1.0 / (n - 1)) if n > 1 else 1.0
+
+def _series_ratio(n, g):
+    '''Growth ratio of neighbouring cells in a series of n cells with the grading g (last/first), >= 1.'''
+    n = int(n)
+    return max(g, 1 / g) ** (1.0 / (n - 1)) if n > 1 else 1.0
+
+
+def interior_growth(blocks):
+    '''
+    Blocks inside the airfoil contour (0-12) of a slice: the largest size ratio of neighbouring cells (inside the
+    blocks, across their boundaries including the airfoil contour). None without these blocks. The merged interface
+    between blocks 1-2 and 3-6 is not conformal and not included.
+    '''
+    _, r, _, inner, across = face_data(blocks, with_mask=True)
+    if not inner.any():
+        return None
+    return tuple(float(r[m].max()) if m.any() else 1.0 for m in (inner & ~across, inner & across))
+
+
+def growth_ratios(c, airfoil_file, model):
+    '''
+    Largest growth ratios (neighbouring cells) by direction: wall-normal and spanwise from the edges and layers (on the
+    wing and beyond the tip, with the jumps at the slices; the jump at the tip counts as beyond the tip), chordwise and
+    along the wake line from the exact root slice, inside the airfoil contour beyond the tip from the exact tip slice.
+    '''
+    from mshGen.tools_ai.mesh.blocks import tip_slice
+    e, r = c.meshing.edges, _series_ratio
     set_model_edges(model, c)
     blocks = preview.slice_mesh(c, airfoil_file, 0, model)
     surf = preview.surface_cells(blocks)
@@ -1059,9 +1086,18 @@ def growth_ratios(c, airfoil_file, model):
             te = 0.5 * (surf["upper"]["length"][-1] + surf["lower"]["length"][-1])
             out["wake line"] = max(out["wake line"], d[0] / te, te / d[0])
     if c.dim == "3D":
-        rs = [r(n, g) for n, g in zip(c.meshing.layer_resolution, c.meshing.layer_grading)]
-        rs += [j["ratio"] for j in preview.layer_jumps(c)]
-        out["spanwise"] = max(rs)
+        types = layer_types(c)
+        rs = [(t == "flow", r(n, g)) for t, n, g in zip(types, c.meshing.layer_resolution, c.meshing.layer_grading)]
+        rs += [("flow" in types[j["slice"] - 1:j["slice"] + 1], j["ratio"]) for j in preview.layer_jumps(c)]
+        for name, flow in (("spanwise on the wing", False), ("spanwise beyond the tip", True)):
+            v = [x for f, x in rs if f == flow]
+            if v:
+                out[name] = max(v)
+        tip = tip_slice(c)
+        inner = interior_growth(preview.slice_mesh(c, airfoil_file, tip, model)) if "flow" in types and tip is not None \
+            else None
+        if inner:
+            out[GROWTH_INTERIOR], out[GROWTH_CONTOUR] = inner
     return out
 
 
@@ -1073,7 +1109,8 @@ def target_metrics(case, airfoil_file, model=None, t=None):
     The mesh's value for every target (cheap, about 0.1 s: no quality evaluation), each with ok (met or not):
     {"yplus": {"median", "min", "max", "ok"} or None, "yplus_tip": {"value", "ok"} or None,
      "chord": {"value", "ok"}, "span": {"value", "ok"} (3D only), "cells": {"value", "ok"},
-     "growth": {"value" (largest), "direction", "all": {direction: ratio}, "ok"}}
+     "growth": {"value" (largest), "direction", "all": {direction: ratio}, "ok"}}; the directions in PENALISED are only in
+    "all": they do not count for "value" and "ok"
     model: mshGen model of the case (its blocks are regraded to the case's edges).
     '''
     from mshGen.tools_ai.case.model import mshgen_mesh
@@ -1097,9 +1134,10 @@ def target_metrics(case, airfoil_file, model=None, t=None):
     n = estimate.cell_count(case)
     out["cells"] = {"value": n, "ok": n <= t["max_cells"]}
     g = growth_ratios(case, airfoil_file, model)
-    worst = max(g, key=g.get)
+    limited = {k: v for k, v in g.items() if k not in PENALISED}
+    worst = max(limited, key=limited.get)
     out["growth"] = {"value": g[worst], "direction": worst, "all": g,
-                     "ok": all(v <= t["growth"] * GROWTH_TOL for v in g.values())}
+                     "ok": all(v <= t["growth"] * GROWTH_TOL for v in limited.values())}
     return out
 
 
@@ -1129,7 +1167,10 @@ def report(case, airfoil_file, model=None, t=None):
             m["span"]["ok"])
     row("cells", m["cells"]["value"], "<= {:,}".format(int(t["max_cells"])), m["cells"]["ok"])
     for k, v in m["growth"]["all"].items():
-        row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]), v <= t["growth"] * GROWTH_TOL)
+        if k in PENALISED:
+            row("largest growth ratio, " + k, v, "{:g} (penalised, no limit)".format(t["growth"]))
+        else:
+            row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]), v <= t["growth"] * GROWTH_TOL)
     blocks = preview.slice_mesh(case, airfoil_file, 0, model)
     surf = preview.surface_cells(blocks)
     c0 = case.root_section()[0]
@@ -1163,7 +1204,6 @@ def report(case, airfoil_file, model=None, t=None):
         row("inside the contour beyond the tip (slice {}): non-orthogonality mean / max (deg)".format(ev.tip),
             "{:.3g} / {:.3g}".format(qi["nonorth_mean"], qi["nonorth_max"]))
         row("inside the contour beyond the tip: faces with a size ratio above the max growth (%)", qi["above_growth"])
-        row("inside the contour beyond the tip: largest size ratio between neighbouring cells", qi["ratio_max"])
     row("quality objective (smaller is better)", j)
     return rows
 
@@ -1386,6 +1426,8 @@ def optimise(case, airfoil_file, airfoil, t=None, max_evals=250, progress=None):
 # ---------------------------------------------------------------------------------------------- #
 # Detailed analysis: every slice
 # ---------------------------------------------------------------------------------------------- #
+INSIDE_IN = "inside the airfoil contour: max growth ratio in the blocks"
+INSIDE_ACROSS = "inside the airfoil contour: max growth ratio across block boundaries"
 CHECKMESH = {"non-orthogonality": 70.0, "skewness": 4.0, "aspect ratio": 1000.0}
 
 
@@ -1394,7 +1436,7 @@ def slice_table(case, airfoil_file, model, t=None):
     Quantities of every slice from the exact block mesh: (rows {"quantity", "slice 0", ...}, warnings [(kind, text)]).
     model: mshGen model of the case as it is (not regraded). Warnings: folded cells; checkMesh limits (non-
     orthogonality 70 deg, skewness 4, aspect ratio 1000); growth above the target; y+ off the target by more than
-    20 %; spanwise jumps. Known mshGen limitations beyond the tip (LIMITATIONS_ai.md 23, 24) are reported as info.
+    20 %; spanwise jumps and growth inside the layers. Known mshGen limitations beyond the tip (LIMITATIONS_ai.md 23, 24) are reported as info.
     '''
     from mshGen.tools_ai.quality.quality import slice_quality
     t = t or targets(case)
@@ -1406,7 +1448,10 @@ def slice_table(case, airfoil_file, model, t=None):
     names = ["y (m)", "layers below | above", "cells in the slice", "y+ median", "y+ max", "smallest cell (m)",
              "largest cell (m)", "max aspect ratio, slice", "max aspect ratio, 3D", "max size ratio inside blocks",
              "max size ratio across blocks", "max non-orthogonality (deg)", "max skewness",
-             "smallest corner angle (deg)", "folded cells", "spanwise cell size (m)", "spanwise jump at the slice"]
+             INSIDE_IN, INSIDE_ACROSS, "smallest corner angle (deg)", "folded cells", "spanwise cell size (m)",
+             "spanwise growth ratio, layers below | above", "spanwise jump at the slice"]
+    span = [_series_ratio(n, r) for n, r in zip(case.meshing.layer_resolution, case.meshing.layer_grading)] \
+        if case.dim == "3D" else []
     cols, warn = [], []
     for k in range(len(s)):
         blocks = preview.slice_mesh(case, airfoil_file, k, model)
@@ -1416,6 +1461,7 @@ def slice_table(case, airfoil_file, model, t=None):
         below = types[k - 1] if k > 0 else "-"
         above = types[k] if k < len(types) else "-"
         flow = types[min(k, len(types) - 1)] == "flow"
+        inner = interior_growth(blocks) or (None, None)
         v = {"y (m)": s[k], "layers below | above": "{} | {}".format(below, above),
              "cells in the slice": int(len(met["size"])),
              "y+ median": float(np.median(yp[k])) if k in yp else None,
@@ -1426,7 +1472,10 @@ def slice_table(case, airfoil_file, model, t=None):
              "max size ratio across blocks": q["size ratio across blocks"],
              "max non-orthogonality (deg)": q["non-orthogonality (deg)"], "max skewness": q["skewness"],
              "smallest corner angle (deg)": float(met["angle"].min()), "folded cells": int(met["folded"].sum()),
-             "spanwise cell size (m)": dy, "spanwise jump at the slice": jumps.get(k)}
+             INSIDE_IN: inner[0], INSIDE_ACROSS: inner[1], "spanwise cell size (m)": dy,
+             "spanwise growth ratio, layers below | above": " | ".join(
+                 "{:.3g}".format(span[i]) if 0 <= i < len(span) else "-" for i in (k - 1, k)) if span else None,
+             "spanwise jump at the slice": jumps.get(k)}
         cols.append(v)
         name = "slice {} (y = {:.4g} m)".format(k, s[k])
         if v["folded cells"]:
@@ -1457,6 +1506,10 @@ def slice_table(case, airfoil_file, model, t=None):
         if v["spanwise jump at the slice"] is not None and v["spanwise jump at the slice"] > g:
             warn.append(("warning", "{}: spanwise size jump {:.2f}, above the max growth {:g}".format(
                 name, v["spanwise jump at the slice"], t["growth"])))
+    for k, r in enumerate(span):
+        if r > g:
+            warn.append(("warning", "layer {} ({}, y = {:.4g}-{:.4g} m): spanwise growth ratio {:.2f}, above the max "
+                                    "growth {:g}".format(k, types[k], s[k], s[k + 1], r, t["growth"])))
     rows = []
     for n in names:
         r = {"quantity": n}

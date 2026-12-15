@@ -155,26 +155,44 @@ e00 is regraded so that the median y+ of the first cells of all wing slices, mea
 the local chord of each slice, equals the target (first cell heights scale with the first-cell fraction of e00). If
 the growth would exceed the maximum, e00 gets more cells. e09/e10 keep their first cells.
 
+## Growth ratio: limited or penalised
+
+| Where | In the optimiser |
+|---|---|
+| wall-normal, chordwise, wake: inside an edge | limited (≤ the maximum) |
+| spanwise, on the wing and beyond the tip: inside a layer | limited |
+| spanwise: at the tip slice | both layers start with the y+ cell: ratio 1 |
+| spanwise: at the other slices | penalised in the fit of the layers (stage 1) |
+| blocks inside the airfoil contour beyond the tip: in the blocks | limited (through e03–e08) |
+| the same blocks: first e08 cell against the wall-normal cell outside | limited (median over the blocks) |
+| the same blocks: across their boundaries | penalised (size jumps, weight 0.5, tip slice); no limit |
+
+The last one stays above the maximum with mshGen's block layout (trailing-edge wedge, see Results; LIMITATIONS_ai.md
+item 23): the result table shows it without "met / not met", and it does not count for the growth target in step 4.
+
 ## Report
 
 The result table (before / after / target) shows:
 - **constraints:** y+ on the wing (median, min/max) and on the tip face, chordwise and spanwise counts, cells,
   largest growth ratio wall-normal, chordwise along the airfoil (also across the segment ends), along the wake line
-  (from the TE cell), spanwise (inside layers and at the slices);
+  (from the TE cell), spanwise on the wing and spanwise beyond the tip (inside the layers and at the slices; the
+  jump at the tip slice counts as beyond the tip), and in the blocks inside the airfoil contour beyond the tip;
 - **resolution:** LE and TE cell / chord, the largest turning angle between neighbouring wall faces (curvature
   resolution at the LE), the largest near-wake cell / chord, the vertical cell at the near-wake end / chord;
 - **beyond the tip:** the first cell inside the airfoil contour (e08) over the wall-normal first cell outside it,
-  within 1/max growth … max growth; inside the contour (tip slice): mean and largest non-orthogonality, faces with a
-  size ratio above the max growth, the largest size ratio;
+  within 1/max growth … max growth; inside the contour (tip slice): the largest growth ratio across the block
+  boundaries (between blocks 0–12 and across the contour; without the merged interface between blocks 1–2 and 3–6),
+  mean and largest non-orthogonality, faces with a size ratio above the max growth;
 - **quality** (root and tip slices, blocks around the airfoil): mean and largest non-orthogonality, faces above 40°,
   faces with a size ratio above the max growth, the largest size ratio, the objective.
 
 The **detailed analysis** below the preview lists every slice (y, layers, cells, y+, cell sizes, aspect ratio in
 the slice and 3D, size ratios inside and across blocks, non-orthogonality, skewness, smallest angle, folded cells,
-spanwise cell size and jump) with warnings: folded cells (error), checkMesh limits (non-orthogonality 70°, skewness
-4, aspect ratio 1000), growth above the target, y+ more than 20 % off the target, spanwise jumps. Size jumps across
-the blocks inside the airfoil contour and the non-orthogonality of the TE wedge beyond the tip are shown as
-information (known mshGen limitations).
+spanwise cell size, growth inside the layers and jump; for the blocks inside the airfoil contour the largest growth
+ratio in the blocks and across their boundaries) with warnings: folded cells (error), checkMesh limits
+(non-orthogonality 70°, skewness 4, aspect ratio 1000), growth above the target (also inside the spanwise layers),
+y+ more than 20 % off the target, spanwise jumps. Size jumps across the blocks inside the airfoil contour and the
+non-orthogonality of the TE wedge beyond the tip are shown as information (known mshGen limitations).
 
 ## Results
 

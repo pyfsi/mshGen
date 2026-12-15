@@ -4,7 +4,8 @@ test_m8.py: the mesh optimiser of step 4 (tools_ai/optimizer/meshopt.py, tools_a
   - the edge -> block resolution/grading port equals mshGen's blocks (random edges and layer gradings)
   - on new wings (NACA0012, FFA_W3_211; created in a temporary folder) and a copy of MegAWES_wing, level COARSE
     (NACA0012 also MEDIUM): every target is met (y+ median and tip face, chordwise and spanwise counts in their
-    ranges, cells <= max, growth ratio <= max wall-normal / chordwise / wake line / spanwise), the quality is not
+    ranges, cells <= max, growth ratio <= max wall-normal / chordwise / wake line / spanwise on the wing and beyond
+    the tip / in the blocks inside the airfoil contour beyond the tip), the quality is not
     worse than mshGen's default cells (mean non-orthogonality, share of faces above 40 deg) and the maximum
     non-orthogonality stays below 70 deg; no slice has folded cells; beyond the tip the first cell inside the airfoil
     contour (e08) is within the growth ratio of the wall-normal first cell outside it
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(HERE))))  # parent of the mshGen repository: import mshGen.tools_ai
 os.environ.setdefault("MPLBACKEND", "Agg")
 from mshGen.tools_ai.mesh import estimate  # noqa: E402
+from mshGen.tools_ai.mesh.blocks import cell_faces, tip_slice  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: E402
 from mshGen.tools_ai.optimizer import meshopt  # noqa: E402
 from mshGen.tools_ai.airfoils.library import AirfoilData  # noqa: E402
@@ -59,6 +61,22 @@ def row(rows, start):
     return next(r for r in rows if r["metric"].startswith(start))
 
 
+def check_growth(c, rows):
+    '''Spanwise growth on the wing and beyond the tip against the cell faces of the layers (all cells in one row);
+    inside the airfoil contour beyond the tip: the jump across the block boundaries is shown, without a limit.'''
+    s, tip = c.blocks.slice_locations, tip_slice(c)
+    y = [np.array(cell_faces(s[k], s[k + 1], n, g)) for k, (n, g) in
+         enumerate(zip(c.meshing.layer_resolution, c.meshing.layer_grading))]
+    y = np.concatenate([y[0]] + [v[1:] for v in y[1:]])
+    d = np.diff(y)
+    q = np.maximum(d[1:] / d[:-1], d[:-1] / d[1:])
+    wing = y[1:-1] < s[tip] * (1 - 1e-9)
+    for k, v in (("on the wing", q[wing].max()), ("beyond the tip", q[~wing].max())):
+        assert abs(row(rows, "largest growth ratio, spanwise " + k)["value"] - v) < 1e-6, (k, v)
+    x = row(rows, "largest growth ratio, " + meshopt.GROWTH_CONTOUR)
+    assert x["ok"] is None and x["value"] >= 1.0, x
+
+
 def check(name, c, f, level):
     c.domain.mesh_level, c.meshing.targets = level, None
     t = meshopt.targets(c)
@@ -76,7 +94,11 @@ def check(name, c, f, level):
     assert abs(row(after, "y+ on the wing, median")["value"] / t["yplus"] - 1) < 0.02
     if d.dim == "3D":
         assert abs(row(after, "y+ on the tip face")["value"] / t["yplus"] - 1) < 0.05
-    for k in ("wall-normal", "chordwise", "wake line", "spanwise"):
+    limited = ["wall-normal", "chordwise", "wake line"]
+    if d.dim == "3D":
+        limited += ["spanwise on the wing", "spanwise beyond the tip", meshopt.GROWTH_INTERIOR]
+        check_growth(d, after)
+    for k in limited:
         v = row(after, "largest growth ratio, " + k)["value"]
         assert v <= t["growth"] * 1.02, (k, v)
     assert estimate.cell_count(d) <= t["max_cells"]

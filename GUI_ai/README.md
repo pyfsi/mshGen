@@ -189,7 +189,8 @@ status of step 3b):
 - **Current mesh next to each target**: the value of the mesh as it is now (after Optimise mesh, Undo or
   edits of the edge and layer tables), with ✔ met or ✖ not met: y+ median on the wing and at the tip
   face, the largest growth ratio and its direction, the chordwise and spanwise counts, the cell count.
-  Hover for details (y+ min/max, growth per direction). Same values and tolerances as the optimiser's
+  Hover for details (y+ min/max, growth per direction, also spanwise beyond the tip and inside the airfoil
+  contour beyond the tip). Same values and tolerances as the optimiser's
   result table (`meshopt.target_metrics`); they follow every change of the cells, targets and flow.
 - **Flow conditions** U and ν (for y+).
 - **Optimise mesh**: computes the cells and gradings of all edges (e00–e10) and of the spanwise layers
@@ -219,10 +220,13 @@ status of step 3b):
     the neighbours, or smallest corner angle;
   - zoom to the whole domain, airfoil, LE or TE; hover a cell for its values.
 - **Detailed analysis**:
-  - the result table of the last optimisation: every metric before and after, with its target;
+  - the result table of the last optimisation: every metric before and after, with its target. Growth
+    ratios: wall-normal, chordwise, wake line, spanwise on the wing, spanwise beyond the tip, and inside the
+    airfoil contour beyond the tip (in the blocks; across their boundaries: penalised by the optimiser,
+    without a limit);
   - every slice in one table: y, layers, cells, y+, cell sizes, aspect ratios, size ratios inside
-    and across blocks, non-orthogonality, skewness, smallest angle, folded cells, spanwise size and
-    jump; with errors, warnings (checkMesh limits, targets) and known mshGen limitations listed below;
+    and across blocks (also for the blocks inside the airfoil contour alone), non-orthogonality,
+    skewness, smallest angle, folded cells, spanwise size, growth inside the layers and jump; with errors, warnings (checkMesh limits, targets) and known mshGen limitations listed below;
   - the spanwise cell size along the span (slices dashed, the selected slice red);
   - measured cell sizes per edge parameter in the selected slice;
   - plots of the selected slice: chordwise cell length along the airfoil (largest jump), first
