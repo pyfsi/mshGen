@@ -15,6 +15,9 @@ cells. The block vertices (step 3) are not changed.
      the largest airfoil cell; e10 graded like e00 (thin cells at the wake line), e09 like the streamwise cells
    - spanwise: uniform on the wing, the y+ cell at the tip face, growth <= the maximum, N cells on the wing
    - counts: the largest counts in the ranges that the cell budget allows
+   - too many cells with the smallest counts: first the near-wake rule gives way, then (max number of cells hard) the
+     guidelines: minimum counts, growth, y+, each as little as needed (fit_budget). Targets are hard (must be met) or
+     guidelines (t["hard"]); hard targets that cannot be met together raise HardTargets
 2. Quality (Hooke-Jeeves pattern search on the exact block mesh of the root and tip slices, counts fixed): grad2 of
    e01-e07 and the gradings of e09/e10 (beyond the tip also e08 and grad1 of e03-e07), from the best of five starts;
    objective: non-orthogonality (mean weighted towards the airfoil, worst 1 %, faces above 65 deg) and size jumps above
@@ -49,11 +52,27 @@ PRESETS = {
     "FINE": {"yplus": 1.0, "chord_min": 200, "chord_max": 400, "span_min": 100, "span_max": 250,
              "growth": 1.15, "max_cells": 30000000},
 }
+# Targets that can be hard: the optimiser must meet them. The others are guidelines: met where possible, given up (as
+# little as needed) when a hard target needs it. t["hard"]: list of these names; default DEFAULT_HARD.
+HARD_NAMES = {"yplus": "y+", "growth": "max growth ratio", "chord": "chordwise cells", "span": "spanwise cells",
+              "max_cells": "max number of cells"}
+DEFAULT_HARD = ["yplus", "growth", "max_cells"]
+
+
 def targets(case):
     '''The case's targets (meshing.targets), missing values from the preset of its mesh level.'''
-    t = dict(PRESETS.get(case.domain.mesh_level, PRESETS["COARSE"]))
+    t = dict(PRESETS.get(case.domain.mesh_level, PRESETS["COARSE"]), hard=list(DEFAULT_HARD))
     t.update(case.meshing.targets or {})
     return t
+
+
+def is_hard(t, name):
+    '''True if the target (a name of HARD_NAMES) must be met, False for a guideline.'''
+    return name in t.get("hard", DEFAULT_HARD)
+
+
+class HardTargets(ValueError):
+    '''The hard targets cannot be met together.'''
 
 
 def target_problems(t, dim="3D"):
@@ -162,6 +181,7 @@ E07_INNER = [(16, 5), (18, 8), (17, 5), (19, 8)]
 class _Geometry:
     def __init__(self, case, airfoil, model):
         self.case = case
+        self.chordwise = {}                             # results of _chordwise (size_design)
         self.chord = case.root_section()[0]
         pts = case.blocks.interior_points
         self.sides = [_Side(airfoil.vertex_tck["s"], self.chord, [pts[i][0] for i in (1, 4, 7, 10)]),
@@ -298,6 +318,7 @@ W_CHAIN = 50.0          # weight of size jumps above the max growth at the junct
 
 
 W_PIN = 100.0           # weight of a pinned end cell (the y+ cell at the tip face)
+JUMP_TOL = 1.01         # junction jumps up to this multiple of the max growth are accepted by _chain_refine
 
 
 def _chain_cost(chain, n, lg, growth, pins=()):
@@ -329,7 +350,8 @@ def _chain_refine(chain, n, grads, growth, groups, pins=(), limits=None):
     """
     Gradings (L-BFGS-B; inside a segment the growth is at most the maximum: |ln g| <= (n - 1) ln growth) and the
     split of the cells (one cell moved between neighbouring segments of the same group while it helps; the totals
-    of the groups stay the same) that minimise _chain_cost.
+    of the groups stay the same) that minimise _chain_cost. If a jump at a junction is still above the maximum, cells
+    are also moved between segments that are not neighbours (moving only to the neighbour can get stuck).
     """
     from scipy.optimize import minimize
     lgm = math.log(growth)
@@ -342,26 +364,41 @@ def _chain_refine(chain, n, grads, growth, groups, pins=(), limits=None):
         r = minimize(lambda x: _chain_cost(chain, nn, x, growth, pins), x0, method="L-BFGS-B", bounds=b,
                      options={"maxiter": 200})
         return r.x, float(r.fun)
+
+    def jump(nn, x):                                    # largest size ratio at the junctions / maximum growth
+        q = 1.0
+        for i in range(len(chain) - 1):
+            for (L1, *_), (L2, *_) in zip(chain[i], chain[i + 1]):
+                g1, g2 = math.exp(x[i]), math.exp(x[i + 1])
+                r = L2 * first_fraction(nn[i + 1], g2) / (L1 * first_fraction(nn[i], g1) * g1)
+                q = max(q, r / growth, 1 / r / growth)
+        return q
+
+    def moves(n, lg, j, reach):
+        m = max(1, max(n) // 8)                         # cells moved at once; halved when no move helps
+        for _ in range(300):
+            best = None
+            for grp in groups:
+                for a in grp:
+                    for b in grp:
+                        if 0 < abs(a - b) <= reach and n[a] > m:
+                            nn = list(n)
+                            nn[a] -= m
+                            nn[b] += m
+                            x, jj = solve(nn, lg)
+                            if jj < j - 1e-9 and (best is None or jj < best[2]):
+                                best = (nn, x, jj)
+            if best is None:
+                if m == 1:
+                    break
+                m //= 2
+                continue
+            n, lg, j = best
+        return n, lg, j
     lg, j = solve(n, np.log(grads))
-    m = max(1, max(n) // 8)                             # cells moved at once; halved when no move helps
-    for _ in range(300):
-        best = None
-        for grp in groups:
-            for a in grp:
-                for b in (a - 1, a + 1):
-                    if b in grp and n[a] > m:
-                        nn = list(n)
-                        nn[a] -= m
-                        nn[b] += m
-                        x, jj = solve(nn, lg)
-                        if jj < j - 1e-9 and (best is None or jj < best[2]):
-                            best = (nn, x, jj)
-        if best is None:
-            if m == 1:
-                break
-            m //= 2
-            continue
-        n, lg, j = best
+    n, lg, j = moves(n, lg, j, 1)
+    if jump(n, lg) > JUMP_TOL and max(len(g_) for g_ in groups) > 2:
+        n, lg, j = moves(n, lg, j, max(len(g_) for g_ in groups))
     return list(n), [float(math.exp(v)) for v in lg]
 
 
@@ -443,8 +480,17 @@ def interior_e08(geo, n0, g0, n7, g7, growth):
         n8 += 1
 
 
-def _wake(geo, n0, h_wall, h_te, h_cap, growth):
-    '''e02, e01 (cells, grad1) and the gradings of e10 (at vertex 22) and e09 (at the outlet).'''
+def _wake(geo, n0, h_wall, h_te, h_cap, growth, relax=0.0):
+    '''
+    e02, e01 (cells, grad1) and the gradings of e10 (at vertex 22) and e09 (at the outlet). Near-wake rule: the cells of
+    e02 are at most as large as h_cap (the largest airfoil cell); relax in [0, 1] moves this limit (geometrically) to the
+    size that the growth ratio alone gives (1: no limit).
+    '''
+    if relax > 0:
+        n2, g2 = series_first_growth(geo.near_wake, h_te, growth)
+        free = geo.near_wake * first_fraction(n2, g2) * g2
+        if free > h_cap:
+            h_cap = h_cap * (free / h_cap) ** relax
     n2, g2 = series_first_growth(geo.near_wake, h_te, growth, h_cap)
     last2 = geo.near_wake * first_fraction(n2, g2) * g2
     n1, g1 = series_first_growth(geo.far_wake, last2, growth)
@@ -552,24 +598,28 @@ def wing_cells(case):
     return int(sum(n for n, t in zip(case.meshing.layer_resolution, layer_types(case)) if t != "flow"))
 
 
-def size_design(case, geo, t, frac, refine=True):
+def size_design(case, geo, t, frac, refine=True, wake=0.0):
     '''
-    Edges and layers of stage 1 for the fraction frac in [0, 1] of the count ranges. Returns (edges, layers, info).
+    Edges and layers of stage 1 for the fraction frac in [0, 1] of the count ranges; wake in [0, 1]: how far the
+    near-wake rule is relaxed (_wake). Returns (edges, layers, info).
     '''
     g = float(t["growth"])
     n_side = int(round(t["chord_min"] + frac * (t["chord_max"] - t["chord_min"])))
     n0, g0, h_wall = _wall_normal(case, geo, float(t["yplus"]), g)
-    nc, gc, field, C = _chordwise(geo, n_side, g, refine)
+    key = (n_side, g, refine)                           # the refined fit takes 2-25 s: kept for the budget search
+    if key not in geo.chordwise:
+        geo.chordwise[key] = _chordwise(geo, n_side, g, refine)
+    nc, gc, field, C = geo.chordwise[key]
     seg = _segment_sizes(geo, nc, gc)
     h_te = 0.5 * (seg[0][0][0] + seg[0][1][0])
     h_cap = max(float(h.max()) for _, h in field)
-    (n2, g2), (n1, g1), g10, g9 = _wake(geo, n0, h_wall, h_te, h_cap, g)
+    (n2, g2), (n1, g1), g10, g9 = _wake(geo, n0, h_wall, h_te, h_cap, g, wake)
     e08 = interior_e08(geo, n0, g0, nc[4], gc[4], g) or [1, 1.0, 1.0]
     e = {"e00": [n0, g0, g0], "e01": [n1, g1, g1], "e02": [n2, g2, g2], "e08": e08,
          "e09": [n0, g9, g9], "e10": [n0, g10, g10]}
     for k, n, gg in zip(CHORD, nc, gc):
         e[k] = [n, gg, gg]                              # grad2 = grad1: same fractions on the outer side
-    info = {"field": field, "C": C, "h_wall": h_wall, "h_te": h_te, "n_side": n_side}
+    info = {"field": field, "C": C, "h_wall": h_wall, "h_te": h_te, "n_side": n_side, "h_cap": h_cap}
     layers = None
     if case.dim == "3D":
         n_wing = int(round(t["span_min"] + frac * (t["span_max"] - t["span_min"])))
@@ -578,8 +628,17 @@ def size_design(case, geo, t, frac, refine=True):
                                               section_params(case.wing_stations, b2)[0])
         L_out = float(np.median(geo.radial[:9]))
         h_far = L_out * first_fraction(n0, g0) * g0     # outermost wall-normal cell
-        y, h, H = spanwise_field(case, n_wing, h_tip, h_far, g)
-        layers = _layers(case, y, h, g, refine)
+        types, ask, layers, best = layer_types(case), n_wing, None, math.inf
+        for _ in range(4):                              # rounding per layer: the wing cells can end outside the range
+            y1, h1, H1 = spanwise_field(case, ask, h_tip, h_far, g)
+            new = _layers(case, y1, h1, g, refine)
+            got = sum(n for n, ty in zip(new[0], types) if ty != "flow")
+            off = max(t["span_min"] - got, got - t["span_max"], 0)
+            if off < best:
+                layers, best, (y, h, H) = new, off, (y1, h1, H1)
+            if not off or not refine or ask + n_wing - got < 2:
+                break
+            ask += n_wing - got
         info.update(span=(y, h), H=H, h_tip=h_tip, n_wing=n_wing)
     return e, layers, info
 
@@ -593,14 +652,17 @@ def _with(case, edges, layers):
 
 
 def fill_budget(case, geo, t):
-    '''Largest fraction of the count ranges with cells <= max_cells (bisection). Returns (frac, edges, layers, info).'''
+    '''
+    Largest fraction of the count ranges with cells <= max_cells (bisection). Returns (frac, edges, layers, info), or
+    None if even the smallest counts give more cells (see fit_budget).
+    '''
     def design(frac, refine=False):
         e, lay, info = size_design(case, geo, t, frac, refine)
         return e, lay, info, estimate.cell_count(_with(case, e, lay))
     if design(1.0)[3] <= t["max_cells"]:
         frac = 1.0
     elif design(0.0)[3] > t["max_cells"]:
-        frac = 0.0
+        return None
     else:
         lo, hi = 0.0, 1.0
         for _ in range(12):
@@ -618,6 +680,147 @@ def fill_budget(case, geo, t):
     return (frac,) + out[:3]
 
 
+COUNT_FLOOR = 0.5       # guideline given up: the minimum counts down to this share of their value
+GROWTH_CEIL = 1.3       # ... the growth ratio up to this value
+YPLUS_CEIL = 2.0        # ... y+ up to this multiple
+
+
+def _steps(t, dim):
+    '''
+    What gives way, in this order, when the mesh has more cells than max_cells: [(name, f)], f(s) for s in [0, 1] = the
+    arguments of the sizing (targets, frac, wake), with fewer cells for a larger s. The counts inside their ranges and
+    the near-wake rule always; the other guidelines only if max_cells is hard.
+    '''
+    t = dict(t)
+    steps = [("frac", lambda s, t=t: (t, 1.0 - s, 0.0)), ("wake", lambda s, t=t: (t, 0.0, s))]
+    if not is_hard(t, "max_cells"):
+        return steps
+    soft = [k for k in ("chord", "span") if not is_hard(t, k) and (k == "chord" or dim == "3D")]
+
+    def counts(s, t=t):
+        u = dict(t)
+        for k in soft:
+            u[k + "_min"] = max(5 if k == "chord" else 1, int(round(t[k + "_min"] * (1 - s * (1 - COUNT_FLOOR)))))
+        return u, 0.0, 1.0
+    if soft:
+        steps.append(("counts", counts))
+        t = counts(1.0)[0]
+    if not is_hard(t, "growth") and t["growth"] < GROWTH_CEIL:
+        steps.append(("growth", lambda s, t=t: (dict(t, growth=t["growth"] + s * (GROWTH_CEIL - t["growth"])), 0.0, 1.0)))
+        t = dict(t, growth=GROWTH_CEIL)
+    if not is_hard(t, "yplus"):
+        steps.append(("yplus", lambda s, t=t: (dict(t, yplus=t["yplus"] * YPLUS_CEIL ** s), 0.0, 1.0)))
+    return steps
+
+
+BUDGET_FILL = 0.985     # the budget search stops with this share of max_cells
+
+
+def fit_budget(case, airfoil_file, model, geo, t, progress=None):
+    '''
+    Sizing (stage 1 with the y+ correction and e08) within max_cells, by giving way step by step (_steps); every step
+    only as far as needed (search on the real cell count). Returns {"case", "t" (the targets used: t with the
+    guidelines that were given up), "frac", "wake", "info", "cells"}. Raises HardTargets if max_cells is hard and cannot
+    be met; as a guideline it is exceeded with everything that may give way at its limit.
+    '''
+    def finish(u, frac, wake, edges, layers, info):
+        c = _with(case, edges, layers)
+        correct_yplus(c, airfoil_file, model, geo, u)
+        e = c.meshing.edges
+        e["e10"] = list(e["e00"])                       # near-wake end graded like the TE: fine at the wake line
+        _update_e08(c, geo, u, airfoil_file, model)
+        return {"case": c, "t": u, "frac": frac, "wake": wake, "info": info, "cells": estimate.cell_count(c)}
+
+    def make(args):
+        u, frac, wake = args
+        return finish(u, frac, wake, *size_design(case, geo, u, frac, True, wake))
+
+    def rough(frac):
+        e, lay, _ = size_design(case, geo, t, frac, False)
+        return estimate.cell_count(_with(case, e, lay))
+    limit = t["max_cells"]
+    out = fill_budget(case, geo, t)
+    if out is not None:
+        plan = finish(t, out[0], 0.0, *out[1:])
+        if plan["cells"] <= limit:
+            return plan
+    if progress:
+        progress("sizing: more cells than the maximum, looking for what can give way")
+    over = None                                         # cells of the previous step at its limit (= start of the next)
+    for name, f in _steps(t, case.dim):
+        plan = make(f(1.0))
+        if plan["cells"] > limit:
+            over = plan["cells"]
+            continue
+        lo, hi, n_lo, n_hi = 0.0, 1.0, over or plan["cells"] * rough(1.0) / rough(0.0), plan["cells"]
+        for _ in range(8):                              # lo: too many cells, hi: fits (plan); linear interpolation
+            if n_hi >= BUDGET_FILL * limit or hi - lo < 0.005:
+                break
+            x = (n_lo - 0.5 * (1 + BUDGET_FILL) * limit) / max(n_lo - n_hi, 1)
+            x = lo + (hi - lo) * min(max(x, 0.05), 0.95)
+            r = make(f(x))
+            if r["cells"] <= limit:
+                hi, n_hi, plan = x, r["cells"], r
+            else:
+                lo, n_lo = x, r["cells"]
+        return plan
+    if is_hard(t, "max_cells"):
+        raise HardTargets(_conflict(t, plan["cells"], case.dim))
+    return plan
+
+
+def _conflict(t, cells, dim):
+    others = [k for k in HARD_NAMES if k != "max_cells" and (k != "span" or dim == "3D")]
+    hard = [HARD_NAMES[k] for k in others if is_hard(t, k)]
+    text = ("The hard targets cannot be met together: the mesh needs {:,} cells, the maximum is {:,} (hard). The counts "
+            "are then at the minimum and the near-wake rule is given up".format(cells, int(t["max_cells"])))
+    if len(hard) < len(others):
+        text += ", the guidelines as far as allowed"
+    return text + ". Raise the maximum number of cells" + (
+        " or untick 'hard' for: " + ", ".join(hard) if hard else "") + "."
+
+
+def _apply_wake_rule(c, plan, chord, after):
+    '''
+    Near-wake rule of the optimised mesh c, in its row of report(): the limit (largest airfoil cell of the size field)
+    as target, met or not. Returns the text for the user if the rule gave way, otherwise None.
+    '''
+    row = next((r for r in after if r["metric"] == WAKE_SIZE), None)
+    if row is None:
+        return None
+    limit = plan["info"]["h_cap"] / chord
+    row.update(target="<= {:.3g} (near-wake rule)".format(limit), hard=False, ok=row["value"] <= 1.001 * limit)
+    if row["ok"] or plan["wake"] <= 0:
+        return None
+    return ("near-wake rule broken {}: the cells grow to {:.3g} chord at the end of the near wake, the rule allows {:.3g} "
+            "(the largest airfoil cell); e02 has {} cells".format(
+                "to stay within the maximum number of cells" if estimate.cell_count(c) <= plan["t"]["max_cells"] else
+                "because of the maximum number of cells (still exceeded)", row["value"], limit,
+                c.meshing.edges["e02"][0]))
+
+
+def missed(rows):
+    '''
+    Rows of report() that are not met: (texts of the hard targets and quality limits, texts of the guidelines).
+    The near-wake rule is not included (see "broken" in optimise).
+    '''
+    must, guide = [], []
+    for r in rows:
+        if r["ok"] is False and r["metric"] != WAKE_SIZE:
+            v = r["value"]
+            v = "{:,}".format(v) if isinstance(v, int) else "{:.4g}".format(v)
+            (guide if r["hard"] is False else must).append("{} {} (target {})".format(r["metric"], v, r["target"]))
+    return must, guide
+
+
+def notices(result):
+    '''Notifications for a result of optimise(): the broken near-wake rule, and the guidelines not met in one text.'''
+    guide = missed(result["after"])[1]
+    out = [x for x in result["broken"] if x.startswith("near-wake")]
+    out += ["guidelines not met: " + "; ".join(guide)] if guide else []
+    return [x[0].upper() + x[1:] for x in out]
+
+
 # ---------------------------------------------------------------------------------------------- #
 # 2. Quality on the exact block mesh
 # ---------------------------------------------------------------------------------------------- #
@@ -625,6 +828,7 @@ W_ORTH, W_ORTH_MAX, W_GROWTH, W_GROWTH_MAX = 1.0, 0.25, 1.0, 0.05
 TAIL = 0.01                 # the worst 1 % of the faces form the tail terms (smoother than the single worst face)
 W_SEVERE, SEVERE = 1.0, 65.0    # every face above 65 deg (checkMesh: 70) adds ((angle - 65) / 45)^2
 W_INTERIOR = 0.5            # beyond the tip: weight of the blocks inside the airfoil contour (same terms, unweighted)
+W_HARD = 1.0e3              # hard growth: weight of the chordwise and wake-line growth above the target (units of ln(max))
 W_WALL = 1.0                # with the chordwise grad1 as variables: weight of their fit to the sizes of stage 1
 FOCUS = 1.0                 # chords: weight of a face 1 / (1 + d / (FOCUS c))^2 with d its distance from the airfoil
 EXTERIOR = list(range(13, 27))      # blocks around the airfoil (inside the contour: only in the tip slice, see _Evaluator)
@@ -870,11 +1074,12 @@ class _Evaluator:
     grading replaced, no mshGen call): the blocks around the airfoil (faces weighted by their distance from the
     airfoil); beyond the tip also the blocks inside the airfoil contour at the tip slice, with the faces across the
     contour (weight W_INTERIOR); with wall = the chordwise chain of stage 1, the fit of the chordwise grad1 to it.
+    hard: the growth target must be met: the growth along the airfoil and the wake line above it is penalised by W_HARD.
     '''
 
-    def __init__(self, case, airfoil_file, model, growth, wall=None):
+    def __init__(self, case, airfoil_file, model, growth, wall=None, hard=False):
         from mshGen.tools_ai.mesh.blocks import tip_slice
-        self.f, self.model, self.growth, self.wall = airfoil_file, model, growth, wall
+        self.f, self.model, self.growth, self.wall, self.hard = airfoil_file, model, growth, wall, hard
         self.slices = eval_slices(case)
         t = tip_slice(case)
         self.tip = t if (interface_limited(case) and t in self.slices) else None
@@ -885,6 +1090,8 @@ class _Evaluator:
         w_all, o_all, r_all, io, ir = [], [], [], [], []
         for k in self.slices:
             blocks = preview.slice_mesh(c, self.f, k, self.model)
+            if k == 0 and self.hard:
+                root = max(surface_growth(blocks).values(), default=1.0)
             if k != self.tip:
                 blocks = [b for b in blocks if b["block"] in EXTERIOR]
             no, ratio, cen, inner, _ = face_data(blocks, with_mask=True)
@@ -905,6 +1112,8 @@ class _Evaluator:
         if io:
             o, r = np.concatenate(io), np.concatenate(ir)
             q["interior"] = _stats(o, r, np.ones(len(o)), self.growth)
+        if self.hard:
+            q["hard"] = max(math.log(root / (0.999 * GROWTH_TOL * self.growth)), 0.0) / math.log(self.growth)
         return q
 
     def wall_cost(self, c):
@@ -920,6 +1129,7 @@ class _Evaluator:
         if self.wall is not None:
             q["wall"] = self.wall_cost(c)
             j += W_WALL * q["wall"]
+        j += W_HARD * q.get("hard", 0.0)
         return j, q
 
 
@@ -1062,18 +1272,9 @@ def interior_growth(blocks):
     return tuple(float(r[m].max()) if m.any() else 1.0 for m in (inner & ~across, inner & across))
 
 
-def growth_ratios(c, airfoil_file, model):
-    '''
-    Largest growth ratios (neighbouring cells) by direction: wall-normal and spanwise from the edges and layers (on the
-    wing and beyond the tip, with the jumps at the slices; the jump at the tip counts as beyond the tip), chordwise and
-    along the wake line from the exact root slice, inside the airfoil contour beyond the tip from the exact tip slice.
-    '''
-    from mshGen.tools_ai.mesh.blocks import tip_slice
-    e, r = c.meshing.edges, _series_ratio
-    set_model_edges(model, c)
-    blocks = preview.slice_mesh(c, airfoil_file, 0, model)
-    surf = preview.surface_cells(blocks)
-    out = {"wall-normal": r(e["e00"][0], e["e00"][1])}
+def surface_growth(blocks):
+    '''Largest growth ratios of a slice along the airfoil and along the wake line (from the TE cell).'''
+    out, surf = {}, preview.surface_cells(blocks)
     if surf:
         out["chordwise on the airfoil"] = max(surf["upper"]["max_jump"], surf["lower"]["max_jump"])
     by = {b["block"]: b["P"] for b in blocks}
@@ -1085,6 +1286,20 @@ def growth_ratios(c, airfoil_file, model):
         if surf:
             te = 0.5 * (surf["upper"]["length"][-1] + surf["lower"]["length"][-1])
             out["wake line"] = max(out["wake line"], d[0] / te, te / d[0])
+    return out
+
+
+def growth_ratios(c, airfoil_file, model):
+    '''
+    Largest growth ratios (neighbouring cells) by direction: wall-normal and spanwise from the edges and layers (on the
+    wing and beyond the tip, with the jumps at the slices; the jump at the tip counts as beyond the tip), chordwise and
+    along the wake line from the exact root slice, inside the airfoil contour beyond the tip from the exact tip slice.
+    '''
+    from mshGen.tools_ai.mesh.blocks import tip_slice
+    e, r = c.meshing.edges, _series_ratio
+    set_model_edges(model, c)
+    out = {"wall-normal": r(e["e00"][0], e["e00"][1])}
+    out.update(surface_growth(preview.slice_mesh(c, airfoil_file, 0, model)))
     if c.dim == "3D":
         types = layer_types(c)
         rs = [(t == "flow", r(n, g)) for t, n, g in zip(types, c.meshing.layer_resolution, c.meshing.layer_grading)]
@@ -1102,6 +1317,7 @@ def growth_ratios(c, airfoil_file, model):
 
 
 YPLUS_TOL, YPLUS_TIP_TOL, GROWTH_TOL = 0.1, 0.25, 1.02     # y+ within 10 % (tip face 25 %), growth within 2 %
+WAKE_SIZE = "near wake: largest streamwise cell / chord"
 
 
 def target_metrics(case, airfoil_file, model=None, t=None):
@@ -1143,9 +1359,9 @@ def target_metrics(case, airfoil_file, model=None, t=None):
 
 def report(case, airfoil_file, model=None, t=None):
     '''
-    Rows {"metric", "value", "target", "ok"} of a mesh (case edges and layers) against the targets: the constraints
-    (y+, counts, cells, growth; target_metrics) and the quality terms. model: mshGen model of the case (its blocks
-    are regraded).
+    Rows {"metric", "value", "target", "ok", "hard"} of a mesh (case edges and layers) against the targets: the targets
+    (y+, counts, cells, growth; target_metrics) and the quality terms. hard: True for a hard target, False for a
+    guideline or rule, None for the other rows. model: mshGen model of the case (its blocks are regraded).
     '''
     from mshGen.tools_ai.case.model import mshgen_mesh
     t = t or targets(case)
@@ -1153,24 +1369,28 @@ def report(case, airfoil_file, model=None, t=None):
     m = target_metrics(case, airfoil_file, model, t)
     rows = []
 
-    def row(metric, value, target="", ok=None):
-        rows.append({"metric": metric, "value": value, "target": target, "ok": ok})
+    def row(metric, value, target="", ok=None, name=None):
+        rows.append({"metric": metric, "value": value, "target": target, "ok": ok,
+                     "hard": is_hard(t, name) if name else None})
     if m["yplus"]:
-        row("y+ on the wing, median", m["yplus"]["median"], "{:g}".format(t["yplus"]), m["yplus"]["ok"])
+        row("y+ on the wing, median", m["yplus"]["median"], "{:g}".format(t["yplus"]), m["yplus"]["ok"], "yplus")
         row("y+ on the wing, min / max", "{:.3g} / {:.3g}".format(m["yplus"]["min"], m["yplus"]["max"]))
     if m["yplus_tip"]:
-        row("y+ on the tip face", m["yplus_tip"]["value"], "{:g}".format(t["yplus"]), m["yplus_tip"]["ok"])
+        row("y+ on the tip face", m["yplus_tip"]["value"], "{:g}".format(t["yplus"]), m["yplus_tip"]["ok"],
+            "yplus")
     row("chordwise cells per side", m["chord"]["value"], "{}-{}".format(t["chord_min"], t["chord_max"]),
-        m["chord"]["ok"])
+        m["chord"]["ok"], "chord")
     if "span" in m:
         row("spanwise cells on the wing", m["span"]["value"], "{}-{}".format(t["span_min"], t["span_max"]),
-            m["span"]["ok"])
-    row("cells", m["cells"]["value"], "<= {:,}".format(int(t["max_cells"])), m["cells"]["ok"])
+            m["span"]["ok"], "span")
+    row("cells", m["cells"]["value"], "<= {:,}".format(int(t["max_cells"])), m["cells"]["ok"],
+        "max_cells")
     for k, v in m["growth"]["all"].items():
         if k in PENALISED:
             row("largest growth ratio, " + k, v, "{:g} (penalised, no limit)".format(t["growth"]))
         else:
-            row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]), v <= t["growth"] * GROWTH_TOL)
+            row("largest growth ratio, " + k, v, "<= {:g}".format(t["growth"]),
+                v <= t["growth"] * GROWTH_TOL, "growth")
     blocks = preview.slice_mesh(case, airfoil_file, 0, model)
     surf = preview.surface_cells(blocks)
     c0 = case.root_section()[0]
@@ -1183,7 +1403,7 @@ def report(case, airfoil_file, model=None, t=None):
     by = {b["block"]: b["P"] for b in blocks}
     if 14 in by:
         d = np.linalg.norm(np.diff(by[14][:, 0][:, [0, 2]], axis=0), axis=1)
-        row("near wake: largest streamwise cell / chord", float(d.max()) / c0)
+        row(WAKE_SIZE, float(d.max()) / c0)
         P = by[14][-1, :][:, [0, 2]]
         row("near-wake end: vertical cell at the wake line / chord", float(np.linalg.norm(P[1] - P[0])) / c0)
     ratio = contour_ratio(case, airfoil_file, model)
@@ -1319,8 +1539,9 @@ def _update_e08(c, geo, t, airfoil_file=None, model=None):
 
 def optimise(case, airfoil_file, airfoil, t=None, max_evals=250, progress=None):
     '''
-    Edges and layers from the targets. Returns {"edges", "layers" (or None), "before", "after", "note", "frac"};
-    raises ValueError for invalid targets.
+    Edges and layers from the targets. Returns {"edges", "layers" (or None), "before", "after", "note", "frac",
+    "broken" (texts: rule or guidelines that gave way)}; raises ValueError for invalid targets, HardTargets if the hard
+    targets cannot be met together.
     '''
     from mshGen.tools_ai.case.model import mshgen_mesh
     t = t or targets(case)
@@ -1332,15 +1553,12 @@ def optimise(case, airfoil_file, airfoil, t=None, max_evals=250, progress=None):
     geo = _Geometry(case, airfoil, model)
     if progress:
         progress("sizing: cell counts for the budget")
-    frac, edges, layers, info = fill_budget(case, geo, t)
-    c = _with(case, edges, layers)
-    correct_yplus(c, airfoil_file, model, geo, t)
-    e = c.meshing.edges
-    e["e10"] = [e["e00"][0], e["e00"][1], e["e00"][2]]    # near-wake end graded like the TE: fine at the wake line
-    _update_e08(c, geo, t, airfoil_file, model)
+    plan = fit_budget(case, airfoil_file, model, geo, t, progress)
+    c, frac, info, asked = plan["case"], plan["frac"], plan["info"], t
+    t = plan["t"]                               # with the guidelines that were given up
     var = variables(c)
     wall = _chord_chain(geo, [h for _, h in info["field"]]) if len(var) > len(VARIABLES) else None
-    ev = _Evaluator(c, airfoil_file, model, float(t["growth"]), wall)
+    ev = _Evaluator(c, airfoil_file, model, float(t["growth"]), wall, is_hard(t, "growth"))
     if wall is not None:
         max_evals = max(max_evals, 350)
     if progress:
@@ -1400,27 +1618,34 @@ def optimise(case, airfoil_file, airfoil, t=None, max_evals=250, progress=None):
     apply(x, c)
     if progress:
         progress("y+ correction")
+    edges = {k: list(v) for k, v in c.meshing.edges.items()}
     correct_yplus(c, airfoil_file, model, geo, t)
+    if plan["cells"] <= t["max_cells"] < estimate.cell_count(c):     # keep the cells: the growth within its tolerance
+        c.meshing.edges = edges
+        correct_yplus(c, airfoil_file, model, geo, dict(t, growth=0.999 * GROWTH_TOL * t["growth"]))
     for k in c.meshing.edges:                            # rounding for the table
         n, g1, g2 = c.meshing.edges[k]
         c.meshing.edges[k] = [int(n), float("{:.5g}".format(g1)), float("{:.5g}".format(g2))]
     c.meshing.layer_grading = [float("{:.5g}".format(g)) for g in c.meshing.layer_grading]
-    after = report(c, airfoil_file, model, t)
-    note = ("{} of the count ranges ({} chordwise cells per side{}); search objective {:.3f} -> {:.3f} in {} "
+    after = report(c, airfoil_file, model, asked)
+    wake_text = _apply_wake_rule(c, plan, geo.chord, after)
+    broken = ([wake_text] if wake_text else []) + ["guideline not met: " + x for x in missed(after)[1]]
+    note = ("{} ({} chordwise cells per side{}); search objective {:.3f} -> {:.3f} in {} "
             "evaluations from the start '{}' (slices {}{})").format(
-        "all" if frac >= 1 else "{:.0%}".format(frac), info["n_side"],
+        "all of the count ranges" if frac >= 1 else "{:.0%} of the count ranges".format(frac) if frac > 0 else
+        "smallest counts", info["n_side"],
         ", {} spanwise on the wing".format(info["n_wing"]) if "n_wing" in info else "", j_start, j, count[0],
         start_name, ", ".join(str(k) for k in ev.slices),
         "; inside the contour beyond the tip in slice {}".format(ev.tip) if ev.tip is not None else "")
-    if frac <= 0 and estimate.cell_count(c) > t["max_cells"]:
-        note += "; the minimum counts already exceed the cell budget"
+    if estimate.cell_count(c) > t["max_cells"]:
+        note += "; more cells than the maximum with everything that may give way at its limit"
     if interface_limited(c):
         note += "; e03/e07 grad1 within 1/{0:g}-{0:g} (merged interface beyond the tip)".format(INTERFACE_GRADING)
     from mshGen.tools_ai.case.case import EDGE_NAMES
     return {"edges": {k: c.meshing.edges[k] for k in EDGE_NAMES},
             "layers": ((c.meshing.layer_resolution, c.meshing.layer_grading)
                                                  if case.dim == "3D" else None),
-            "before": before, "after": after, "note": note, "frac": frac}
+            "before": before, "after": after, "note": note, "frac": frac, "broken": broken}
 
 
 # ---------------------------------------------------------------------------------------------- #

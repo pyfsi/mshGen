@@ -136,7 +136,8 @@ the case is reloaded), including Make mesh and the mesh optimiser.
 - **Make mesh (slices, block vertices, cells)**: steps 3 and 4 in one go, in the background (1–3
   minutes): suggest slices (3a), recompute outdated block vertices, suggest block vertices (3b),
   optimise the cells and gradings for the targets (4). One Undo reverts it; check the result in
-  steps 3 and 4, then build in step 5.
+  steps 3 and 4, then build in step 5. Notifications tell when the near-wake rule or a guideline of
+  step 4 was broken; if the hard targets cannot be met together, only the slices and vertices change.
 - **Wing surface as wingUp / wingDown (SPLIT)**: the wing surface as two boundaries instead of one. Without it,
   mshGen puts the surface of the last wing layer in `wingTip`, together with the tip cap. The boundary `extra`
   of step 3a exists only with the split.
@@ -186,8 +187,11 @@ status of step 3b):
 - **Targets** (stored in the case, editable): y+ at the first cell centre, chordwise cells per side
   (min/max), spanwise cells on the wing (min/max), max growth ratio between neighbouring cells, max
   number of cells. **Reset to the level presets** restores them.
+- **hard** (a tick next to every target): the target must be met. Without the tick it is a guideline: met
+  where possible, and given up, as little as needed, when a hard maximum number of cells needs it.
+  Default: y+, growth ratio and max number of cells hard, the chordwise and spanwise ranges guidelines.
 - **Current mesh next to each target**: the value of the mesh as it is now (after Optimise mesh, Undo or
-  edits of the edge and layer tables), with ✔ met or ✖ not met: y+ median on the wing and at the tip
+  edits of the edge and layer tables), with ✔ met, ✖ not met or ✖ guideline not met: y+ median on the wing and at the tip
   face, the largest growth ratio and its direction, the chordwise and spanwise counts, the cell count.
   Hover for details (y+ min/max, growth per direction, also spanwise beyond the tip and inside the airfoil
   contour beyond the tip). Same values and tolerances as the optimiser's
@@ -195,7 +199,11 @@ status of step 3b):
 - **Flow conditions** U and ν (for y+).
 - **Optimise mesh**: computes the cells and gradings of all edges (e00–e10) and of the spanwise layers
   from the targets, in 0.5–2 minutes, with the progress next to the button.
-  - y+, the counts, the cell budget and the growth inside every edge and layer are constraints.
+  - With more cells than the maximum, first the counts go down to their minimum, then the near-wake rule
+    (cells behind the wing at most as large as the largest airfoil cell) is broken, then the guidelines give
+    way. **Notifications** and a note under the button tell what was broken.
+  - Hard targets that cannot be met together: the optimiser stops after some seconds, tells how many cells
+    they need, and leaves the mesh as it is.
   - Leading edge, trailing edge and wake refinement follow from rules: chordwise sizes follow the
     radius of curvature, the TE cell is as small as the LE cell, the wake starts with the TE cell, the
     wake line is graded like the wall, spanwise sizes are refined towards the tip.

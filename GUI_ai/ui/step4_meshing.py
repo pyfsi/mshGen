@@ -2,8 +2,9 @@
 step4_meshing.py: step 4 of the GUI, meshing
 
 Inputs:    mesh level (COARSE / MEDIUM / FINE: presets of the targets), the targets (y+, chordwise and spanwise cell
-           ranges, max growth ratio, max number of cells; editable), flow conditions (U, nu). Next to each target
-           the value of the current mesh (meshopt.target_metrics), updated after every change of the cells
+           ranges, max growth ratio, max number of cells; editable), flow conditions (U, nu). Every target is hard
+           (ticked: must be met) or a guideline. Next to each target the value of the current mesh
+           (meshopt.target_metrics), updated after every change of the cells
 Optimiser: Optimise mesh (tools_ai/optimizer/meshopt.py, tools_ai/optimizer/mesh_optimiser.md) computes the cells and gradings of all edges
            (e00-e10) and of the spanwise layers from the targets; the result table compares the mesh before and
            after with the targets. Undo restores the previous cells and gradings.
@@ -39,7 +40,19 @@ PREVIEW_W, PREVIEW_H = 690, 520
 OPTIMISE = "Optimise mesh"
 
 OPTIMISER_TEXT = "\n".join([
-    "**Fixed by the targets (constraints)**",
+    "**Hard targets and guidelines**",
+    "- A target with a tick at **hard** must be met. Without the tick it is a guideline: met where possible, and given "
+    "up, by as little as needed, when the maximum number of cells (hard) needs it.",
+    "- With more cells than the maximum, the mesh gives way in this order: the counts down to their minimum; the "
+    "near-wake rule (cells behind the wing at most as large as the largest airfoil cell); then the guidelines: the "
+    "minimum counts (down to half), the growth ratio (up to {:g}), y+ (up to {:g} times).".format(
+        meshopt.GROWTH_CEIL, meshopt.YPLUS_CEIL),
+    "- A notification tells which rule or guideline was broken. Hard targets that cannot be met together: the "
+    "optimiser stops and the mesh stays as it is.",
+    "- The maximum number of cells as a guideline: it is exceeded when the counts and the near-wake rule are not "
+    "enough; the other targets are kept.",
+    "",
+    "**How the targets are met**",
     "- y+: the median y+ of the first cells on the wing equals the target (e00); the first spanwise cell at the "
     "tip face gives the same y+.",
     "- Cells: chordwise per side and spanwise on the wing within their ranges, the total at most the maximum. The "
@@ -49,8 +62,8 @@ OPTIMISER_TEXT = "\n".join([
     "**Sizing (rules)**",
     "- Leading and trailing edge: the chordwise cell size follows the local radius of curvature (fine where the "
     "wall turns fast); the TE cell is as small as the LE cell.",
-    "- Wake: starts with the TE cell and stays as fine as the airfoil cells up to the near-wake end; the cells at "
-    "the wake line are as thin as at the wall.",
+    "- Wake: starts with the TE cell and stays as fine as the airfoil cells up to the near-wake end (near-wake rule, "
+    "broken when the maximum number of cells needs it); the cells at the wake line are as thin as at the wall.",
     "- Spanwise: uniform on the wing, refined towards the tip and coarser again beyond it, within the max growth.",
     "- Beyond the tip (inside the extension of the airfoil contour): e08 starts with the wall-normal first cell at "
     "the contour and grows to the e07 cells inside.",
@@ -70,10 +83,12 @@ def _json(case):
     return json.dumps(case.to_dict(), sort_keys=True)
 
 
-def _metric(text, ok, tip=""):
-    '''Value of the current mesh next to a target input: "mesh: <text>", green tick or red cross.'''
+def _metric(text, ok, tip="", hard=True):
+    '''Value of the current mesh next to a target input: "mesh: <text>", green tick, red cross (hard target) or amber
+    cross (guideline).'''
     mark = ('<span style="color:#2ca02c">&#10004;</span>' if ok else
-            '<span style="color:#d62728">&#10008; not met</span>')
+            '<span style="color:#d62728">&#10008; not met</span>' if hard else
+            '<span style="color:#b35c00">&#10008; guideline not met</span>')
     return '<span title="{}" style="font-size:12px;color:#444">mesh: {} {}</span>'.format(
         html.escape(tip, quote=True), html.escape(text), mark)
 
@@ -325,19 +340,22 @@ class MeshingStep:
         self.tw = {
             "yplus": F(name="Target y+ (first cell centre)", start=0.01, step=1.0, width=240),
             "growth": F(name="Max growth ratio (neighbouring cells)", start=1.01, end=2.0, step=0.01, width=240),
-            "chord_min": I(name="Chordwise cells per side: min", start=5, step=10, width=240),
-            "chord_max": I(name="max", start=5, step=10, width=120),
-            "span_min": I(name="Spanwise cells on the wing: min", start=1, step=10, width=240),
-            "span_max": I(name="max", start=1, step=10, width=120),
+            "chord_min": I(name="Chordwise cells per side: min", start=5, step=10, width=190),
+            "chord_max": I(name="max", start=5, step=10, width=90),
+            "span_min": I(name="Spanwise cells on the wing: min", start=1, step=10, width=190),
+            "span_max": I(name="max", start=1, step=10, width=90),
             "max_cells": I(name="Max number of cells", start=1000, step=100000, width=240),
         }
+        # hard (must be met) or guideline, per target
+        self.hw = {k: pn.widgets.Checkbox(name="hard", width=50, align="end", margin=(5, 0, 12, 5))
+                   for k in meshopt.HARD_NAMES}
         # values of the current mesh next to the targets (updated after every change of the cells or targets)
         self.mw = {k: pn.pane.HTML("", align="end", margin=(5, 0, 12, 8), width=w)
-                   for k, w in (("yplus", 280), ("growth", 280), ("chord", 160), ("span", 160), ("cells", 280))}
-        self.span_row = pn.Row(self.tw["span_min"], self.tw["span_max"], self.mw["span"])
+                   for k, w in (("yplus", 270), ("growth", 270), ("chord", 180), ("span", 180), ("cells", 270))}
+        self.span_row = pn.Row(self.tw["span_min"], self.tw["span_max"], self.hw["span"], self.mw["span"])
         self.level.param.watch(self.on_level, "value")
         self.preset_btn.on_click(self.on_presets)
-        for w in self.tw.values():
+        for w in list(self.tw.values()) + list(self.hw.values()):
             w.param.watch(self.on_target, "value")
         # flow
         self.U = F(name="Free-stream velocity U (m/s)", step=1.0, start=0.0, width=240)
@@ -396,15 +414,17 @@ class MeshingStep:
         self.inputs = pn.Column(
             pn.pane.Markdown("### Mesh level and targets"),
             pn.pane.Markdown("_The level sets the targets below (presets); they can be changed. **Optimise mesh** "
-                             "computes all cells and gradings from them. Next to each target: the current mesh "
-                             "(after Optimise mesh or edits of the tables), &#10004; met; hover for details._"),
-            pn.Row(self.level, self.preset_btn), pn.Row(self.tw["yplus"], self.mw["yplus"]),
-            pn.Row(self.tw["growth"], self.mw["growth"]),
-            pn.Row(self.tw["chord_min"], self.tw["chord_max"], self.mw["chord"]), self.span_row,
-            pn.Row(self.tw["max_cells"], self.mw["cells"]),
+                             "computes all cells and gradings from them. **hard**: the target must be met; without "
+                             "the tick it is a guideline, given up when a hard target needs it. Next to each target: the "
+                             "current mesh (after Optimise mesh or edits of the tables), &#10004; met; hover for "
+                             "details._"),
+            pn.Row(self.level, self.preset_btn), pn.Row(self.tw["yplus"], self.hw["yplus"], self.mw["yplus"]),
+            pn.Row(self.tw["growth"], self.hw["growth"], self.mw["growth"]),
+            pn.Row(self.tw["chord_min"], self.tw["chord_max"], self.hw["chord"], self.mw["chord"]), self.span_row,
+            pn.Row(self.tw["max_cells"], self.hw["max_cells"], self.mw["cells"]),
             pn.pane.Markdown("### Flow conditions (for y+)"), pn.Row(self.U, self.nu),
             pn.Row(self.opt_btn, self.opt_progress), self.undo_box, self.opt_card,
-            width=540, sizing_mode="fixed", margin=(5, 40, 5, 10))
+            width=610, sizing_mode="fixed", margin=(5, 40, 5, 10))
         self.tables = pn.Column(
             pn.pane.Markdown("_cells: number of cells; grad1: expansion ratio (last/first cell) on the airfoil side, "
                              "grad2: on the outer side. e09/e10: only grad2 is used (LIMITATIONS_ai.md item 12); e08: "
@@ -459,6 +479,8 @@ class MeshingStep:
             self.level.value = c.domain.mesh_level if c.domain.mesh_level in meshopt.LEVELS else "COARSE"
             for k, w in self.tw.items():
                 w.value = float(t[k]) if k in ("yplus", "growth") else int(t[k])
+            for k, w in self.hw.items():
+                w.value = meshopt.is_hard(t, k)
             self.U.value, self.nu.value = float(c.flow.U), float(c.flow.nu)
         finally:
             self._updating = False
@@ -471,7 +493,8 @@ class MeshingStep:
             return
         c = self.app.case
         c.domain.mesh_level = event.new
-        c.meshing.targets = None
+        own = (c.meshing.targets or {}).get("hard")             # the choice hard / guideline stays
+        c.meshing.targets = None if own is None else {"hard": own}
         self._fill_setup()
         self.update_metrics()
         self.app.changed()
@@ -490,6 +513,7 @@ class MeshingStep:
         t = {k: (float(w.value) if k in ("yplus", "growth") else int(w.value)) for k, w in self.tw.items()
              if w.value is not None}
         c.meshing.targets = dict(meshopt.targets(c), **t)
+        c.meshing.targets["hard"] = [k for k, w in self.hw.items() if w.value]
         probs = meshopt.target_problems(c.meshing.targets, c.dim)
         if probs:
             self.app.notify("warning", "Targets: " + "; ".join(probs))
@@ -536,7 +560,10 @@ class MeshingStep:
             self.opt_progress.object = "&nbsp;"
             self.opt_progress.visible = False
             if error:
-                self.app.notify("error", "Optimisation failed: " + str(error))
+                conflict = isinstance(error, meshopt.HardTargets)
+                self.app.notify("error", ("" if conflict else "Optimisation failed: ") + str(error))
+                if conflict and _json(self.app.case) == key:    # stays visible: what to change
+                    self.undo_box.objects = [note("**Not optimised, the mesh is unchanged.** " + str(error), "danger")]
                 return
             if _json(self.app.case) != key:
                 self.app.notify("warning", "The case changed during the optimisation: result discarded")
@@ -549,9 +576,11 @@ class MeshingStep:
                 cc.meshing.layer_resolution = [int(n) for n in r["layers"][0]]
                 cc.meshing.layer_grading = [float(g) for g in r["layers"][1]]
             self.result = r
-            bad = [row["metric"] for row in r["after"] if row["ok"] is False]
-            self.app.notify("warning" if bad else "success",
-                            "Mesh optimised (not saved yet)" + ("; not met: " + ", ".join(bad) if bad else ""))
+            must, _ = meshopt.missed(r["after"])
+            self.app.notify("warning" if must else "success",
+                            "Mesh optimised (not saved yet)" + ("; not met: " + ", ".join(must) if must else ""))
+            for text in meshopt.notices(r):
+                self.app.notify("warning", text)
             self.show_result()
             self.app.changed()
             self._fill_tables()
@@ -564,17 +593,26 @@ class MeshingStep:
             self.opt_result.objects = []
             self.undo_box.objects = []
             return
-        mark = {True: "ok", False: "NOT MET", None: ""}
+        def mark(a):
+            return {True: "ok", None: ""}.get(a["ok"], "not met" if a["hard"] is False else "NOT MET")
+
+        def kind(a):
+            return "rule" if a["metric"] == meshopt.WAKE_SIZE else {True: "hard", False: "guideline"}.get(a["hard"], "")
         rows = [{"metric": a["metric"], "before": _fmt(b["value"]), "after": _fmt(a["value"]),
-                 "target": a["target"], "": mark[a["ok"]]} for b, a in zip(r["before"], r["after"])]
+                 "target": a["target"], "type": kind(a), "": mark(a)} for b, a in zip(r["before"], r["after"])]
         tab = pn.widgets.Tabulator(pd.DataFrame(rows), show_index=False, disabled=True, layout="fit_data_table",
                                    sizing_mode="stretch_width")
         self.opt_result.objects = [pn.pane.Markdown("**Optimisation result** (" + r["note"] + ")"), tab]
-        bad = sum(a["ok"] is False for a in r["after"])
+        must, _ = meshopt.missed(r["after"])
+        text = ("not met: " + "; ".join(must) if must else "all targets met" if not r["broken"] else
+                "all hard targets met")
         self.undo_box.objects = [
             pn.pane.Markdown("_Optimised: {}. The result table (before / after / target) is in the detailed analysis "
-                             "below._".format("all targets met" if not bad else "{} target(s) not met".format(bad))),
-            self.undo_btn]
+                             "below._".format(text))]
+        if r["broken"]:
+            self.undo_box.append(note("**Given up for the targets**\n\n" + "\n".join(
+                "- " + x[0].upper() + x[1:] for x in r["broken"]), "warning"))
+        self.undo_box.append(self.undo_btn)
 
     def on_undo(self):
         if not self.undo_state:
@@ -642,20 +680,22 @@ class MeshingStep:
                                                 "; first spanwise cell at the tip face {:.3g}".format(tip["value"])
                                                 if tip else "", 100 * meshopt.YPLUS_TOL,
                                                 ", tip face within {:g} %".format(100 * meshopt.YPLUS_TIP_TOL)
-                                                if tip else ""))
+                                                if tip else ""), self.hw["yplus"].value)
         g = m["growth"]
         self.mw["growth"].object = _metric(
             "{:.3g} ({})".format(g["value"], g["direction"]), g["ok"],
             "Largest ratio of neighbouring cells: " + "; ".join(
                 "{} {:.3g}{}".format(k, v, " (penalised by the optimiser, not part of met / not met)"
-                                     if k in meshopt.PENALISED else "") for k, v in g["all"].items()))
+                                     if k in meshopt.PENALISED else "") for k, v in g["all"].items()),
+            self.hw["growth"].value)
         self.mw["chord"].object = _metric(str(m["chord"]["value"]), m["chord"]["ok"],
-                                          "chordwise cells per side (e03-e07)")
+                                          "chordwise cells per side (e03-e07)", self.hw["chord"].value)
         if "span" in m:
             self.mw["span"].object = _metric(str(m["span"]["value"]), m["span"]["ok"],
-                                             "spanwise cells between the root and the tip")
+                                             "spanwise cells between the root and the tip", self.hw["span"].value)
         self.mw["cells"].object = _metric("{:,}".format(m["cells"]["value"]), m["cells"]["ok"],
-                                          "estimated cell count (equals blockMesh's count)")
+                                          "estimated cell count (equals blockMesh's count)",
+                                          self.hw["max_cells"].value)
 
     def _changed(self):
         self.app.changed()

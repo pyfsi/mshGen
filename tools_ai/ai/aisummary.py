@@ -147,7 +147,9 @@ def mesh_facts(case, folder, airfoil_file, quality_groups=None, yplus=None):
     facts["flow"] = {"free-stream velocity U (m/s)": U, "kinematic viscosity nu (m2/s)": nu,
                      "Reynolds number (root chord)": U * c0 / nu, "Mach number (with 340 m/s)": U / 340.0}
     t = meshopt.targets(case)
-    facts["mesh level and targets (step 4)"] = dict(t, level=case.domain.mesh_level)
+    facts["mesh level and targets (step 4)"] = dict(
+        {k: v for k, v in t.items() if k != "hard"}, level=case.domain.mesh_level,
+        **{"hard targets (must be met; the others are guidelines)": [meshopt.HARD_NAMES[k] for k in t["hard"]]})
     e = case.meshing.edges
     facts["cells"] = {
         "total": estimate.cell_count(case),

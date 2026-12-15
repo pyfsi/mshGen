@@ -147,13 +147,17 @@ class DomainStep:
             except ValueError as e:
                 notes.append("block vertices kept (" + str(e) + ")")
             progress("4/4 optimising the cells and gradings")
-            r = meshopt.optimise(work, f, a, meshopt.targets(work),
-                                 progress=lambda t: progress("4/4 optimising the cells: " + str(t)))
+            try:
+                r = meshopt.optimise(work, f, a, meshopt.targets(work),
+                                     progress=lambda t: progress("4/4 optimising the cells: " + str(t)))
+            except meshopt.HardTargets as e:                # slices and block vertices are kept
+                return ["cells and gradings not optimised, do it in step 4. " + str(e)]
             work.meshing.edges = {k: list(v) for k, v in r["edges"].items()}
             if r["layers"] is not None:
                 work.meshing.layer_resolution = [int(n) for n in r["layers"][0]]
                 work.meshing.layer_grading = [float(g) for g in r["layers"][1]]
-            return [row["metric"] for row in r["after"] if row["ok"] is False]
+            notes.extend(meshopt.notices(r))
+            return ["not met: " + x for x in meshopt.missed(r["after"])[0]]
 
         def done(bad, error):
             self.make_btn.disabled, self.make_btn.name = False, MAKE
@@ -167,8 +171,9 @@ class DomainStep:
                 return
             app.apply_case(work)
             msg = "Mesh made (not saved yet): check steps 3 and 4, then build in step 5"
-            extra = notes + (["not met: " + ", ".join(bad)] if bad else [])
-            app.notify("warning" if bad else "success", msg + ("; " + "; ".join(extra) if extra else ""))
+            app.notify("warning" if bad else "success", msg + ("; " + "; ".join(bad) if bad else ""))
+            for text in notes:                              # vertices kept, near-wake rule or guidelines broken
+                app.notify("warning", text[0].upper() + text[1:])
         app.run_background(job, done)
 
     # ---------------- view ---------------- #

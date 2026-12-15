@@ -9,6 +9,9 @@ test_m8.py: the mesh optimiser of step 4 (tools_ai/optimizer/meshopt.py, tools_a
     worse than mshGen's default cells (mean non-orthogonality, share of faces above 40 deg) and the maximum
     non-orthogonality stays below 70 deg; no slice has folded cells; beyond the tip the first cell inside the airfoil
     contour (e08) is within the growth ratio of the wall-normal first cell outside it
+  - hard targets and guidelines, on a wing with a long near wake (1.9 chords): the near-wake rule holds when there is
+    room for the cells, it is broken (and reported) when the maximum number of cells needs it; guidelines give way for
+    a hard maximum, hard targets do not; hard targets that cannot be met together raise HardTargets
   - with --openfoam: the optimised NACA0012 and FFA_W3_211 meshes (COARSE) are built (blockMesh, checkMesh): cells
     = estimate, checkMesh passes except possibly the aspect ratio check (wall cells for y+ against the spanwise cell
     size), y+ measured on the mesh (wall distance) within 15 % of the target
@@ -89,7 +92,7 @@ def check(name, c, f, level):
     if r["layers"]:
         d.meshing.layer_resolution, d.meshing.layer_grading = list(r["layers"][0]), list(r["layers"][1])
     after, before = r["after"], r["before"]
-    failed = [x["metric"] for x in after if x["ok"] is False]
+    failed = [x["metric"] for x in after if x["ok"] is False] + r["broken"]
     assert not failed, (name, level, failed)
     assert abs(row(after, "y+ on the wing, median")["value"] / t["yplus"] - 1) < 0.02
     if d.dim == "3D":
@@ -117,6 +120,58 @@ def check(name, c, f, level):
               m0, m1, a0, a1, nmax, d.meshing.edges["e08"][:2],
               "{:.2f}".format(ratio) if ratio is not None else "-", r["note"]))
     return d
+
+
+def check_hard(c, f):
+    '''Hard targets and guidelines (sizing for several choices, one complete optimisation).'''
+    c = copy.deepcopy(c)
+    c.domain.mesh_level = "COARSE"
+    c.blocks.exterior_points[0][0] += 1.4 * c.root_section()[0]         # vertex 22: near wake 0.5 -> 1.9 chords
+    c.meshing.targets = {"max_cells": 100000000}
+    a, model = AirfoilData(c.airfoil.name, f), mshgen_mesh(c, f, upto="edges")
+    geo, g = meshopt._Geometry(c, a, model), meshopt.targets(c)["growth"]
+    assert 1.8 < geo.near_wake / geo.chord < 2.0, geo.near_wake
+
+    def plan(hard=None, **kw):
+        c.meshing.targets = dict(kw, **({} if hard is None else {"hard": hard}))
+        t = meshopt.targets(c)
+        p = meshopt.fit_budget(c, f, model, geo, t)
+        m = meshopt.target_metrics(p["case"], f, model, t)
+        return p, {k: v["ok"] for k, v in m.items()}, m
+    ranges = dict(chord_min=60, chord_max=60, span_min=30, span_max=36)      # (the tip layers need 34)
+    free, ok, m = plan(max_cells=100000000, **ranges)                   # room enough: the rule holds
+    n = free["cells"]
+    assert all(ok.values()) and free["wake"] == 0, ok
+    p1, ok, _ = plan(max_cells=int(0.9 * n), **ranges)                  # only the near-wake rule gives way
+    assert all(ok.values()) and 0 < p1["wake"] < 1, (ok, p1["wake"])
+    e2 = [p["case"].meshing.edges["e02"][0] for p in (free, p1)]
+    assert e2[1] < e2[0] and p1["cells"] >= 0.95 * 0.9 * n, (e2, p1["cells"], n)
+    low = plan(hard=["yplus", "growth", "chord", "span"], max_cells=1000, **ranges)     # maximum as a guideline
+    assert low[0]["wake"] == 1 and not low[1]["cells"] and all(v for k, v in low[1].items() if k != "cells"), low[1]
+    tight = int(0.8 * low[0]["cells"])                                  # less than the hard targets need
+    out = []
+    for hard, gives in ((["max_cells", "yplus", "growth"], {"chord", "span"}),
+                        (["max_cells", "yplus", "chord", "span"], {"growth"}),
+                        (["max_cells", "growth", "chord", "span"], {"yplus", "yplus_tip"})):
+        p, ok, m = plan(hard=hard, max_cells=tight, **ranges)
+        missed = {k for k, v in ok.items() if not v}
+        assert ok["cells"] and missed and missed <= gives, (hard, missed, gives)
+        out.append("{} {:,}".format("/".join(sorted(missed)), p["cells"]))
+    try:
+        plan(hard=list(meshopt.HARD_NAMES), max_cells=tight, **ranges)
+        raise AssertionError("hard targets that cannot be met together were accepted")
+    except meshopt.HardTargets as e:
+        assert "{:,}".format(low[0]["cells"]) in str(e), str(e)         # the fewest cells that they need
+    # complete optimisation: the broken rule and the guidelines are reported
+    c.meshing.targets = dict(ranges, max_cells=tight)
+    r = meshopt.optimise(c, f, a)
+    must, guide = meshopt.missed(r["after"])
+    assert not must and guide and row(r["after"], "cells")["value"] <= tight, (must, guide)
+    assert r["broken"][0].startswith("near-wake rule broken to stay") and len(r["broken"]) == 1 + len(guide), r["broken"]
+    assert row(r["after"], meshopt.WAKE_SIZE)["ok"] is False
+    assert max(row(r["after"], "largest growth ratio, " + k)["value"] for k in ("chordwise", "wake line")) <= 1.02 * g
+    print("OK    hard targets and guidelines: {:,} cells with the near-wake rule (e02 {}), {:,} with it broken (e02 {}); for "
+          "max {:,}: {}; {}".format(n, e2[0], p1["cells"], e2[1], tight, "; ".join(out), r["broken"][0]))
 
 
 def build(folder, case, airfoil_src):
@@ -151,6 +206,7 @@ def main():
             f = os.path.join(tmp, c.name, c.airfoil.file)
             if name == "NACA0012":
                 test_port(c, f)
+                check_hard(c, f)
             for level in levels:
                 d = check(name, c, f, level)
                 if level == "COARSE":

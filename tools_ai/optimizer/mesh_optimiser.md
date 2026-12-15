@@ -11,12 +11,14 @@ Code: [`tools_ai/optimizer/meshopt.py`](meshopt.py). Test: [`tests/test_m8.py`](
 1. Choose the **mesh level**. It loads the presets of the targets (table below) into the inputs. The level also
    names the settings files (`..._COARSE.csv`), as before.
 2. Change the targets if needed. They are stored in the case (`meshing.targets`), so a saved case keeps them.
-   **Reset to the level presets** restores the presets.
+   **Reset to the level presets** restores the presets. Tick **hard** for the targets that must be met; the others are
+   guidelines (next section).
 3. Set the **flow conditions** (U, nu): they turn the target y+ into a first cell height.
 4. Click **Optimise mesh**. It runs in the background for 0.5–2 minutes; the progress is shown next to the button.
 5. The cells and gradings are written to the case (not saved yet). **Undo**, under the button, restores the previous
    cells and gradings. The result table, at the top of the detailed analysis, compares the mesh before and after
-   with the targets; a target that is not met is marked *NOT MET*.
+   with the targets; a hard target that is not met is marked *NOT MET*, a guideline *not met*. Notifications, and a
+   note under the button, tell when the near-wake rule or a guideline was broken.
 6. The tables (edges, layers), the top view with the spanwise cell faces, the preview and the detailed analysis
    follow every change, also a change by hand.
 
@@ -31,6 +33,33 @@ Code: [`tools_ai/optimizer/meshopt.py`](meshopt.py). Test: [`tests/test_m8.py`](
 | max number of cells | 1.5 M | 5 M | 30 M |
 
 The presets are constants (`PRESETS`) at the top of `tools_ai/optimizer/meshopt.py`.
+
+### Hard targets and guidelines
+
+Every target (y+, growth ratio, chordwise cells, spanwise cells, max number of cells) is **hard** (must be met) or a
+**guideline** (met where possible). The choice is stored in the case (`meshing.targets["hard"]`) and stays when the
+mesh level changes. Default, also for older cases: y+, growth ratio and max number of cells hard, the two count
+ranges guidelines.
+
+When the mesh has more cells than the maximum, it gives way in this order, every step only as far as needed
+(`fit_budget`, a search on the real cell count):
+
+| Step | What gives way | Limit | When |
+|---|---|---|---|
+| 1 | the counts inside their ranges | the minimum counts | always |
+| 2 | the near-wake rule (e02 cells at most as large as the largest airfoil cell) | only the growth ratio limits e02 | always |
+| 3 | guideline: minimum chordwise and spanwise counts | half the minimum (`COUNT_FLOOR`) | max number of cells hard |
+| 4 | guideline: growth ratio | 1.3 (`GROWTH_CEIL`) | max number of cells hard |
+| 5 | guideline: y+ | 2 × the target (`YPLUS_CEIL`) | max number of cells hard |
+
+- A hard target never gives way. If the hard targets cannot be met together, the optimiser stops before the quality
+  search with the number of cells that they need (`HardTargets`); the mesh stays as it is.
+- The maximum number of cells as a guideline: steps 1 and 2, then the maximum is exceeded; the other targets are kept.
+- A hard growth ratio also counts in the quality search: the growth along the airfoil and the wake line above the
+  target gets a high penalty (`W_HARD`). The jumps inside the airfoil contour beyond the tip are not part of it (see
+  *Growth ratio: limited or penalised*).
+- A hard target that is still missed after the search (possible with unfavourable block vertices) is marked *NOT MET*
+  and named in the notification; Undo restores the previous mesh.
 
 ## What is optimised
 
@@ -56,7 +85,8 @@ The number of cells is the smallest one with a growth ratio ≤ the maximum over
 Each segment is one geometric series (blockMesh), so its count and grading are then fitted to the field: least
 squares of ln(cell size / target size) over the cells of both sides, with growth inside a segment limited to the
 maximum (hard bound) and size jumps at the segment ends above the maximum penalised. Cells can move between
-neighbouring segments while that improves the fit; the total stays the same.
+neighbouring segments while that improves the fit; the total stays the same. If a jump is then still above the
+maximum, cells also move between segments that are not neighbours (moves to a neighbour only can get stuck).
 
 **With slices beyond the tip** (flow layers), grad1 of e03 and e07 stays within 1/3 … 3
 (`INTERFACE_GRADING`). Beyond the tip mshGen fills the airfoil contour with blocks and joins them with a
@@ -72,8 +102,11 @@ cutting ("Duplicate point found in cut face"). Tests with blockMesh on an FFA_W3
 The fit then reaches the TE and LE refinement more through the cell counts of these segments.
 
 **Wake (e02, e01: cells and grad1).** The near wake (TE → vertex 22) starts with the TE cell and grows by at most
-the maximum, up to the largest airfoil cell (the near wake keeps the airfoil resolution). The far wake (22 →
-outlet) continues from the last near-wake cell with the same growth limit.
+the maximum, up to the largest airfoil cell (**near-wake rule**: the near wake keeps the airfoil resolution). The far
+wake (22 → outlet) continues from the last near-wake cell with the same growth limit. The near wake is one edge with one
+geometric series, so this limit costs many cells when vertex 22 is far behind the wing: with a near wake of 1.9
+chords e02 needs 178 cells, against 31 with the growth limit of 1.15 alone. The rule is therefore broken when the mesh
+would otherwise have more cells than the maximum (step 2 above), and the optimiser tells so.
 
 **Wake line (e10, e09).** e10, the vertical grading at the near-wake end, starts equal to e00: the cells at the
 wake line are as thin as at the wall, and the near-wake blocks are not sheared between their TE edge (graded with
@@ -97,11 +130,12 @@ wall-normal cell beyond the tip, growing by at most 0.85 × (max growth − 1). 
 spanwise cells of the target. The layers are fitted like the chordwise segments (one series per layer, growth inside
 a layer ≤ the maximum, jumps at the slices penalised, cells moved between neighbouring layers on the same side of
 the tip). The two layers next to the tip match the tip cell exactly; if that needs more growth than allowed, they
-get more cells.
+get more cells. If the rounding per layer puts the wing cells outside their range, the layers are fitted again for a
+corrected count.
 
 **Counts in the cell budget.** The counts use the same fraction f of both ranges: chordwise = min + f (max − min),
 spanwise likewise. f = 1 if the cells stay ≤ the maximum, otherwise the largest f that fits (bisection). If even
-the minimum counts exceed the budget, the minimum counts are used and the result table marks the cells as not met.
+the minimum counts exceed the budget, the near-wake rule and the guidelines give way (*Hard targets and guidelines*).
 
 ### 2. Quality on the exact block mesh
 
@@ -173,12 +207,12 @@ item 23): the result table shows it without "met / not met", and it does not cou
 ## Report
 
 The result table (before / after / target) shows:
-- **constraints:** y+ on the wing (median, min/max) and on the tip face, chordwise and spanwise counts, cells,
+- **targets** (column *type*: hard or guideline): y+ on the wing (median, min/max) and on the tip face, chordwise and spanwise counts, cells,
   largest growth ratio wall-normal, chordwise along the airfoil (also across the segment ends), along the wake line
   (from the TE cell), spanwise on the wing and spanwise beyond the tip (inside the layers and at the slices; the
   jump at the tip slice counts as beyond the tip), and in the blocks inside the airfoil contour beyond the tip;
 - **resolution:** LE and TE cell / chord, the largest turning angle between neighbouring wall faces (curvature
-  resolution at the LE), the largest near-wake cell / chord, the vertical cell at the near-wake end / chord;
+  resolution at the LE), the largest near-wake cell / chord (with the limit of the near-wake rule), the vertical cell at the near-wake end / chord;
 - **beyond the tip:** the first cell inside the airfoil contour (e08) over the wall-normal first cell outside it,
   within 1/max growth … max growth; inside the contour (tip slice): the largest growth ratio across the block
   boundaries (between blocks 0–12 and across the contour; without the merged interface between blocks 1–2 and 3–6),
@@ -203,7 +237,7 @@ root and tip slices, blocks around the airfoil.
 | Wing, level | Cells | y+ median | Mean non-orth. | Faces above 40° | Max non-orth. | e08 | Time |
 |---|---|---|---|---|---|---|---|
 | NACA0012, COARSE | 1,246,600 | 99.9 | 15.0° → 10.4° | 12.9 % → 0.0 % | 59.0° | 25 cells | 56 s |
-| NACA0012, MEDIUM | 4,621,043 | 30.0 | 15.0° → 10.2° | 12.9 % → 0.0 % | 64.8° | 85 cells | 83 s |
+| NACA0012, MEDIUM | 4,621,043 | 30.0 | 15.0° → 10.1° | 12.9 % → 0.0 % | 65.2° | 85 cells | 83 s |
 | FFA_W3_211, COARSE | 1,331,420 | 100 | 22.2° → 16.7° | 27.8 % → 0.2 % | 41.8° | 27 cells | 53 s |
 | MegAWES, COARSE | 1,426,932 | 100 | 23.8° → 19.4° | 24.5 % → 8.9 % | 65.3° | 51 cells | 53 s |
 
@@ -211,6 +245,16 @@ All targets are met: y+ within 0.1 %, counts in their ranges, cells below the ma
 maximum in every direction, and beyond the tip the first cell inside the airfoil contour within the growth ratio of
 the wall-normal first cell outside it (0.82–1.22). The counts are at the maximum of the ranges, except NACA0012
 MEDIUM (52 %) and MegAWES (81 %), where the cell budget limits them (the e08 cells beyond the tip count as well).
+
+**A budget that is too small** (a wing of chord 0.1 m, NACA0018, near wake 1.9 chords, y+ 50, counts 120–200 and 60–120,
+at most 1.5 M cells). Before the near-wake rule could give way, the optimiser returned 3.02 M cells with 178 on e02:
+
+| Growth, hard targets | Cells | Chordwise / spanwise | e02 | Largest near-wake cell |
+|---|---|---|---|---|
+| 1.15, default | 1,491,549 | 111 / 55 (guidelines not met) | 31 | 0.25 chord |
+| 1.15, default but the maximum a guideline | 1,665,105 (guideline not met) | 120 / 60 | 31 | 0.25 chord |
+| 1.15, all hard | not possible: 1,665,105 cells needed | | | |
+| 1.2, default | 1,494,351 | 120 / 60 | 66 | 0.09 chord |
 
 **Inside the contour beyond the tip** (MegAWES, tip slice; its current settings → optimised): non-orthogonality
 mean / max 11.5° / 66.3° → 10.9° / 66.4°, faces with a size ratio above 1.25: 8.4 % → 1.4 %, largest size ratio
@@ -270,6 +314,10 @@ maximum was 66.4°.
 | `PRESETS` | table above | targets per level |
 | `RHO_CAP` | 1 chord | chordwise size follows the radius of curvature up to this radius |
 | `TE_RATIO` | 1 | TE cell / smallest (LE) cell |
+| `DEFAULT_HARD` | y+, growth, max cells | hard targets of a case without a choice |
+| `COUNT_FLOOR`, `GROWTH_CEIL`, `YPLUS_CEIL` | 0.5, 1.3, 2 | how far guidelines give way for a hard cell maximum |
+| `BUDGET_FILL` | 98.5 % | the budget search stops with this share of the maximum number of cells |
+| `W_HARD` | 1000 | weight of the growth above a hard target in the quality search |
 | `INTERFACE_GRADING` | 3 | with flow layers: e03/e07 grad1 within 1/3 … 3 |
 | `GROWTH_MARGIN` | 0.85 | size fields grow by 0.85 × (max growth − 1) per cell |
 | `W_CHAIN`, `W_PIN` | 50, 100 | weights of junction jumps and of the tip cell in the segment / layer fits |

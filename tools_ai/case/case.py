@@ -93,7 +93,8 @@ class Meshing:
     layer_grading: List[float] = field(default_factory=lambda: [1.0])
     # Edge parameters e00-e10: {name: [cells, grad1 (airfoil side), grad2 (outer side)]}
     edges: dict = field(default_factory=dict)
-    # Targets of the mesh optimiser (tools_ai/optimizer/meshopt.py), None: the preset of domain.mesh_level
+    # Targets of the mesh optimiser (tools_ai/optimizer/meshopt.py), None: the preset of domain.mesh_level; "hard": the
+    # names of the targets that must be met (the others are guidelines)
     targets: Optional[dict] = None
 
 
