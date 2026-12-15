@@ -9,6 +9,10 @@ from matplotlib.figure import Figure
 
 COLORS = {"upper": "#1f77b4", "lower": "#2ca02c", "camber": "#d62728", "points": "#555555",
           "removed": "#d62728", "le": "#1f77b4", "te": "#d62728", "slice": "#999999", "fill": "#9ecae1"}
+# Boundaries of the mesh (step 2, 3D view of step 5). Both symmetry planes share a colour (same type, always labelled).
+PATCH_COLORS = {"inlet": "#00b894", "outlet": "#ec4647", "symRoot": "#6a4ce2", "symTip": "#6a4ce2",
+                "frontAndBack": "#6a4ce2", "wing": "#4682b4", "wingUp": "#4682b4", "wingDown": "#e6873a",
+                "wingTip": "#999999", "wingCut": "#c0504d", "extra": "#008a17"}
 
 
 def table(rows, **kw):

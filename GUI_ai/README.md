@@ -6,9 +6,9 @@ in `mshGen/cases/<case>/`, which can also be rebuilt without the GUI. The plan a
 
 Status: **M6** (all milestones of the plan). All steps are editable:
 - geometry: airfoil, 2D/3D, COG, planform;
-- domain: R/c, far field;
+- domain: R/c, far field, wingUp/wingDown, with plots of all boundaries of the mesh;
 - spanwise slicing (3a): slices, aileron cut-out layers, patch `extra`;
-- airfoil blocking (3b): airfoil and exterior vertices (tables or dragged), wingUp/wingDown;
+- airfoil blocking (3b): airfoil and exterior vertices (tables or dragged);
 - meshing: mesh level and targets (y+, cell ranges, growth, cell budget), flow conditions, a mesh
   optimiser that computes all cells and gradings from the targets, editable tables, and a 2D mesh
   preview identical to blockMesh's.
@@ -137,8 +137,13 @@ the case is reloaded), including Make mesh and the mesh optimiser.
   minutes): suggest slices (3a), recompute outdated block vertices, suggest block vertices (3b),
   optimise the cells and gradings for the targets (4). One Undo reverts it; check the result in
   steps 3 and 4, then build in step 5.
-- Plots: the root plane with the C-domain and the root section, and the domain seen from above
-  with the planform and patches. (The exterior block vertices and the slices are in step 3.)
+- **Wing surface as wingUp / wingDown (SPLIT)**: the wing surface as two boundaries instead of one. Without it,
+  mshGen puts the surface of the last wing layer in `wingTip`, together with the tip cap. The boundary `extra`
+  of step 3a exists only with the split.
+- **Boundaries of the mesh**: a table with the name, type and place of every boundary, and plots in the same
+  colours: the domain (root plane, seen from above) and the wing (root section, upper and lower side along the
+  span, with the tip cap and the aileron cut-out). Hover a line or area for its name. They follow the case
+  before it is built (`tools_ai/mesh/boundaries.py`). (The exterior block vertices and the slices are in step 3.)
 
 **3a. Spanwise slicing** (editable): where the block vertices are placed along the span. Cells and
 gradings are not set here (step 4).
@@ -162,7 +167,6 @@ gradings are not set here (step 4).
   airfoil. It judges the block layout (no cells): grid lines normal to the wall, corners near 90°,
   smooth expansion, wake line along the flow. The suggestion is drawn dashed, with a before/after
   table; Apply or Discard. Details: [tools_ai/optimizer/block_optimiser.md](tools_ai/optimizer/block_optimiser.md).
-- SPLIT: wing surface as wingUp / wingDown.
 - **Top view** with the selected slice in red (scaled to the wing and the slices of the case), and the
   **block layout** of that slice, exactly as mshGen generates it. Colours show valid, skewed and folded blocks; hover a block for its number and
   corner angles. Zoom presets for the whole domain, the airfoil and the trailing edge.
@@ -427,6 +431,8 @@ earlier quality optimiser at a fixed cell count (`tools_ai/quality/quality.py`, 
 - Each edit type is built with blockMesh: extra slice, moved division, dragged vertices, R/c 10,
   far field, aileron.
 - A vertex move the block check reports as folding must make blockMesh fail.
+- The boundaries shown in step 2 equal the ones mshGen writes (names, types, every face of the wing surface): with
+  and without split, `extra`, aileron layers, layers beyond the tip, and in 2D.
 
 **test_m0:**
 - For every example script, it runs the original, then imports it as a case and rebuilds it from
@@ -451,7 +457,7 @@ The GUI_ai folder holds only the interface; everything without a GUI dependency 
 - `app.py`: Panel app
 - `run_gui.sh`: launcher
 - `ui/`:
-  - `common.py`, `vertexpanel.py`, `view3d.py` (3D views: WebGL probe, server-rendered images)
+  - `common.py`, `vertexpanel.py`, `boundaryplots.py` (boundaries in step 2), `view3d.py` (3D views: WebGL probe, server-rendered images)
   - `airfoilpicker.py` (airfoil choice: library, NACA presets, generic NACA designation)
   - `step1_geometry.py`, `step2_domain.py`, `step3_blocks.py` (3a slicing, 3b blocking)
   - `step4_meshing.py`

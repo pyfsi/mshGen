@@ -8,7 +8,7 @@ mshGen/tools_ai: tools around mshGen, without any GUI dependency. Imported as ms
                  naca.py (generic NACA coordinates: 4-digit, 5-digit, symmetric 65A-series)
   case/          case.py (case.json), importer.py, geometry.py, mshgen_io.py, model.py, writer.py, templates/
   wing/          planform.py
-  mesh/          blocks.py, blockcheck.py, estimate.py, preview.py, sizing.py
+  mesh/          blocks.py, blockcheck.py, boundaries.py, estimate.py, preview.py, sizing.py
   optimizer/     blockopt.py (step 3b), meshopt.py (step 4), block_optimiser.md, mesh_optimiser.md
   quality/       quality.py (slice metrics, quality optimiser), meshquality.py (built mesh)
   openfoam/      runner.py (Allrun.pre, checkMesh), results.py, simulation.py (simpleFoam test run)

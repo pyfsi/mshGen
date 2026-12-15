@@ -26,13 +26,11 @@ from mshGen.tools_ai.case.case import mesh_key, save_build_key  # noqa: E402
 from mshGen.tools_ai.mesh import blocks  # noqa: E402
 from mshGen.tools_ai.openfoam.results import fluent_zones, measured_yplus, wall_surfaces  # noqa: E402
 from mshGen.tools_ai.openfoam.runner import checkmesh_summary, run_allrun, run_quality  # noqa: E402
-from ui.common import bokeh, note, table
+from ui.common import PATCH_COLORS, bokeh, note, table
 from ui.view3d import View3D
 
 _BUILDING = set()            # case folders being built (shared by all browser sessions)
 _BUILDING_LOCK = threading.Lock()
-WALL_COLORS = {"wingUp": "#4682b4", "wing": "#4682b4", "wingDown": "#e6873a", "wingTip": "#999999",
-               "wingCut": "#c0504d", "extra": "#9b59b6"}
 STATUS_COLORS = {"failed": ["#d62728", "#ff7f0e", "#8c564b", "#e377c2"],
                  "warning": ["#9467bd", "#bcbd22", "#7f7f7f"],
                  "lower quality": ["#1f77b4", "#17becf", "#2ca02c"]}
@@ -387,7 +385,7 @@ class BuildStep:
             elif not result:
                 self.view3d.objects = [pn.pane.Markdown("_No mesh yet: build the mesh._")]
             else:
-                patches = [(n, p, f, WALL_COLORS.get(n, "#888888")) for n, (p, f) in result.items()]
+                patches = [(n, p, f, PATCH_COLORS.get(n, "#888888")) for n, (p, f) in result.items()]
                 self.view3d.objects = [View3D(self.app, self.figure_3d(result, edges), patches, height=620,
                                               slot="build", title="Wall patches of the built mesh",
                                               edges=edges).panel]
@@ -403,7 +401,7 @@ class BuildStep:
                     tri.append((f[0], f[k], f[k + 1]))
             tri = np.array(tri)
             fig.add_trace(go.Mesh3d(x=pts[:, 0], y=pts[:, 1], z=pts[:, 2], i=tri[:, 0], j=tri[:, 1], k=tri[:, 2],
-                                    color=WALL_COLORS.get(name, "#888888"), name=name, showlegend=True,
+                                    color=PATCH_COLORS.get(name, "#888888"), name=name, showlegend=True,
                                     flatshading=True, lighting=dict(ambient=0.55, diffuse=0.7)))
             if edges and sum(len(f) for f in faces) <= max_edges:
                 xs, ys, zs = [], [], []

@@ -7,8 +7,7 @@ step3_blocks.py: step 3 of the GUI, the blocks of the domain, in two parts
     Plot:   top view of the half wing with the slices and the aileron layers
 3b. Airfoil blocking (BlockingStep)
     Inputs: airfoil vertices (position along the suction / pressure / camber spline) and exterior vertices, as
-            tables or dragged in the plot (each stays on its spline or boundary; 22 is free); wing surface as
-            wingUp / wingDown (SPLIT); block vertices panel
+            tables or dragged in the plot (each stays on its spline or boundary; 22 is free); block vertices panel
     Plots:  small top view with the selected slice; block layout of that slice as mshGen generates it: blocks
             coloured by status (valid / skewed / folded), block numbers and hover info, airfoil, vertices
 Cells and gradings (spanwise per layer, and along the block edges) are set in step 4.
@@ -463,7 +462,6 @@ class BlockingStep:
         self.ext_table = pn.widgets.Tabulator(pd.DataFrame(), show_index=False, height=300,
                                               layout="fit_data_stretch", sizing_mode="stretch_width",
                                               editors=editors_readonly(["vertex", "boundary"]))
-        self.split = pn.widgets.Checkbox(name="Wing surface as wingUp / wingDown (SPLIT)")
         self.vertex_box = pn.Column(sizing_mode="stretch_width")
 
         # Suggest block vertices (tools_ai/optimizer/blockopt.py)
@@ -507,7 +505,6 @@ class BlockingStep:
 
         self.vert_table.on_edit(self.on_vert_edit)
         self.ext_table.on_edit(self.on_ext_edit)
-        self.split.param.watch(self.on_split, "value")
         self.slice_sel.param.watch(lambda e: self.on_slice_sel(), "value")
         self.zoom.param.watch(lambda e: self.plot.set_zoom(e.new), "value")
 
@@ -531,7 +528,7 @@ class BlockingStep:
                                        "their boundary; 22 (near-wake end) is free._"),
                       self.ext_table, width=470, sizing_mode="fixed", margin=(5, 40, 5, 10)),
             pn.Column(pn.pane.Markdown("### Block vertices and block check"), self.vertex_box,
-                      pn.pane.Markdown("### Wing surface patches"), self.split, sizing_mode="stretch_width"),
+                      sizing_mode="stretch_width"),
             sizing_mode="stretch_width")
         self.right = pn.Column(self.slice_sel, self.top.pane, self.zoom, self.plot_msg, self.plot.pane, legend,
                                sizing_mode="stretch_width")
@@ -553,7 +550,7 @@ class BlockingStep:
         self.refresh(plot=True, tables=True, set_range=getattr(self, "_first_view", True))
         self._first_view = False
         return [pn.Row(self.inputs, self.right, sizing_mode="stretch_width"),
-                pn.layout.Divider(margin=(18, 0, 6, 0)), pn.pane.Markdown("## Exterior vertices, block check and patches"),
+                pn.layout.Divider(margin=(18, 0, 6, 0)), pn.pane.Markdown("## Exterior vertices and block check"),
                 self.lower]
 
     def refresh(self, plot=True, tables=True, set_range=False):
@@ -589,7 +586,6 @@ class BlockingStep:
                                    if cut else "")
             self.ext_table.value = pd.DataFrame([{"vertex": vid, "boundary": blocks.EXTERIOR_KIND[vid], "x": x, "z": z}
                                                  for vid, (x, z) in zip(range(22, 39), c.blocks.exterior_points)])
-            self.split.value = bool(c.options.split)
             self.slice_sel.end = max(1, len(s) - 1)
             self.slice_sel.value = min(self.slice_sel.value, len(s) - 1)
         finally:
@@ -630,12 +626,6 @@ class BlockingStep:
             self._done("Not applied: " + str(e), "warning")
             return
         self._done()
-
-    def on_split(self, event):
-        if self._updating:
-            return
-        self.app.case.options.split = bool(self.split.value)
-        self._done(tables=False)
 
     # ---------------- suggest block vertices ---------------- #
     def clear_proposal(self, refresh=False):

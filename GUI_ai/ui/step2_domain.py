@@ -1,26 +1,24 @@
 '''
 step2_domain.py: step 2 of the GUI, domain definition
 
-Inputs:  C-grid radius R/c (mesh_scale), far field (symTip)
-Plots:   root plane (C-domain and root section), 3D extent seen from above (planform, patches)
+Inputs:  C-grid radius R/c (mesh_scale), far field (symTip), wing surface as one or two boundaries (SPLIT)
+Plots:   all boundaries of the mesh (ui/boundaryplots.py): table, domain in the root plane and from above, wing
 Fixed by mshGen (shown): wake length 2R, sizes based on the root chord.
 The mesh level (mesh_level) and the flow conditions are set in step 4 (meshing); the exterior block
 vertices in step 3b, the slices in step 3a.
 '''
 import copy
 import json
-import math
 
-import numpy as np
 import panel as pn
 
 from mshGen.tools_ai.optimizer import blockopt, meshopt  # noqa: E402
-from mshGen.tools_ai.mesh import blocks  # noqa: E402
+from mshGen.tools_ai.mesh import blocks, boundaries  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: E402
 from mshGen.tools_ai.mesh.sizing import apply_proposal  # noqa: E402
 from mshGen.tools_ai.mesh.estimate import layer_types  # noqa: E402
-from mshGen.tools_ai.wing.planform import place, section_params  # noqa: E402
-from ui.common import COLORS, bfig, bokeh, note
+from ui import boundaryplots
+from ui.common import note
 from ui.step1_geometry import airfoil_data
 
 
@@ -29,7 +27,7 @@ MAKE = "Make mesh (slices, block vertices, cells)"
 
 class DomainStep:
     title = "2. Domain"
-    intro = 'The size of the C-grid and the far field; Make mesh does steps 3 and 4 in one go.'
+    intro = 'The size of the domain and its boundaries; Make mesh does steps 3 and 4 in one go.'
 
     def __init__(self, app):
         self.app = app
@@ -40,9 +38,12 @@ class DomainStep:
         self.far_info = pn.pane.Markdown()
         self.plots = pn.Column(sizing_mode="stretch_width")
         self.far_box = pn.Column(pn.pane.Markdown("### Far field"), self.far, self.far_info)
+        self.split = pn.widgets.Checkbox(name="Wing surface as wingUp / wingDown (SPLIT)")
+        self.split_info = pn.pane.Markdown()
 
         self.scale.param.watch(self.on_scale, "value")
         self.far.param.watch(self.on_far, "value")
+        self.split.param.watch(self.on_split, "value")
         self.make_btn = pn.widgets.Button(name=MAKE, button_type="primary", sizing_mode="stretch_width")
         self.make_btn.on_click(lambda e: self.on_make())
         self.make_info = pn.pane.Markdown(
@@ -55,6 +56,7 @@ class DomainStep:
         self.inputs = pn.Column(
             pn.pane.Markdown("### C-grid"), self.scale, self.scale_info,
             self.far_box,
+            pn.pane.Markdown("### Wing surface"), self.split, self.split_info,
             pn.pane.Markdown("### Blocking and meshing"), self.make_btn, self.make_progress, self.make_info,
             width=430, sizing_mode="fixed", margin=(5, 40, 5, 10))
 
@@ -64,6 +66,7 @@ class DomainStep:
         try:
             self.scale.value = float(c.domain.mesh_scale)
             self.far.value = float(c.blocks.slice_locations[-1])
+            self.split.value = bool(c.options.split)
         finally:
             self._updating = False
 
@@ -96,6 +99,13 @@ class DomainStep:
         except ValueError as e:
             self.app.notify("warning", str(e))
             return
+        self.app.changed()
+        self.render()
+
+    def on_split(self, event):
+        if self._updating:
+            return
+        self.app.case.options.split = bool(event.new)
         self.app.changed()
         self.render()
 
@@ -173,44 +183,35 @@ class DomainStep:
                                                  "(symTip cuts the wing)._")
         self.scale_info.object = ("_Changing R/c moves the outer boundary; the block vertices follow (see step 3b, "
                                   "Airfoil blocking). Optimise the cells again in step 4 afterwards, or use Make mesh._")
+        text = self.split_text()
+        self.split_info.object, self.split_info.visible = text, bool(text)
         try:
             self.plots.objects = self.make_plots()
         except Exception as e:  # noqa: BLE001
             self.plots.objects = [note("Cannot draw the domain: " + repr(e), "danger")]
 
+    def split_text(self):
+        c = self.app.case
+        layers = boundaries.wing_surface(c)
+        out = []
+        if layers and boundaries.has_tip_cap(c) and not c.options.split:
+            out.append("Without the split, mshGen puts the wing surface of the last wing layer (y = {:.4g} to {:.4g} m) in "
+                       "wingTip, together with the tip cap; with it, wingTip is only the cap.".format(
+                           layers[-1]["y0"], layers[-1]["y1"]))
+        if c.options.artificious and not c.options.split:
+            out.append("The boundary 'extra' of step 3a exists only with the split.")
+        return "_" + " ".join(out) + "_" if out else ""
+
     def make_plots(self):
         c = self.app.case
-        R = blocks.radius(c)
-        c0, beta0, dx0, dz0 = c.root_section()
         a = airfoil_data(c.airfoil.name, self.app.airfoil_file)
-        out = []
-
-        # Root plane
-        f = bfig("Root plane: C-domain (R = {:.4g} m = {:g} root chords) and root section".format(
-            R, c.domain.mesh_scale), "x (m)", "z (m)", height=430, hover=[("x", "$x{0.000}"), ("z", "$y{0.000}")])
-        th = np.linspace(math.pi / 2, 3 * math.pi / 2, 120)
-        bx = np.r_[2 * R, R * np.cos(th), 2 * R, 2 * R]
-        bz = dz0 + np.r_[R, R * np.sin(th), -R, R]
-        f.line(bx, bz, color="black", line_width=2, legend_label="outer boundary (inlet, outlet)")
-        x, z = place(a.outline(), *section_params(c.wing_stations or [[0, 0, 1.0, 0, 0, 0]], 0.0), c.cog)
-        f.patch(x, z, fill_color=COLORS["upper"], line_color=COLORS["upper"], legend_label="root section")
-        f.line([2 * R, 2 * R], [dz0 - R, dz0 + R], color="red", line_width=3, legend_label="outlet")
-        out.append(bokeh(f))
-
-        if c.dim == "3D" and c.wing_stations:
-            st = c.wing_stations
-            far = c.blocks.slice_locations[-1]
-            f = bfig("Domain seen from above (flow downwards): planform and patches", "y (m)", "x (m)", height=380)
-            f.patch([0, far, far, 0], [-R, -R, 2 * R, 2 * R], fill_color="#f0f0f0", line_color="black",
-                    legend_label="domain")
-            ys = np.linspace(0, c.half_span, 60)
-            le = [place(np.array([[0.0, 0.0]]), *section_params(st, y), c.cog)[0][0] for y in ys]
-            te = [place(np.array([[1.0, 0.0]]), *section_params(st, y), c.cog)[0][0] for y in ys]
-            f.patch(np.r_[ys, ys[::-1]], np.r_[le, te[::-1]], fill_color=COLORS["upper"], line_alpha=0,
-                    legend_label="wing")
-            f.text([0.01 * far, far * 0.99, 0.5 * far, 0.5 * far], [0.5 * R, 0.5 * R, -1.02 * R, 2.02 * R],
-                   text=["symRoot", "symTip", "inlet (C-front, top, bottom)", "outlet"],
-                   text_align="center", text_font_size="11px", angle=[math.pi / 2, math.pi / 2, 0, 0])
-            f.y_range.flipped = True
-            out.append(bokeh(f))
+        cut = None
+        if c.options.aileron_layers:                # mshGen places the cut: take its vertices
+            cut = self.app.layout()["vertices"]
+        three_d = c.dim == "3D" and bool(c.wing_stations)
+        out = [pn.pane.Markdown("### Boundaries of the mesh"), boundaryplots.table(c),
+               pn.pane.Markdown("### Domain"), boundaryplots.root_plane(c, a.outline())]
+        out += [boundaryplots.from_above(c, cut)] if three_d else []
+        out += [pn.pane.Markdown("### Wing"), boundaryplots.root_section(c, a, cut)]
+        out += boundaryplots.wing_sides(c, cut) if three_d else []
         return out

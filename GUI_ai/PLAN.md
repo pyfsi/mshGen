@@ -43,7 +43,7 @@ GUI_ai/                    the interface only
   app.py                Panel app: case selection, steps, build
   tutorial/             recorder of the tutorial video (record.py, browser.py, page.js)
   docs/                 tutorial video and its chapters
-  ui/                   common.py, vertexpanel.py, step1_geometry.py, step2_domain.py, step3_blocks.py,
+  ui/                   common.py, vertexpanel.py, boundaryplots.py, step1_geometry.py, step2_domain.py, step3_blocks.py,
                         step4_meshing.py, build.py, step6_simulation.py,
                         airfoilpicker.py, quotes.py
   tests/                test_m0.py: all examples reproduced through case.json; test_m1.py: geometry;
@@ -71,6 +71,7 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
     estimate.py         cell count, spanwise cell sizes, section placement
     blockcheck.py       inverted/folded/skewed blocks in any slice, before blockMesh (M1, M2)
     blocks.py           slices, chordwise divisions, exterior vertices, domain size (M2)
+    boundaries.py       boundaries (patches) of the mesh before it is built (plots of step 2)
     preview.py          2D mesh of a slice with blockMesh's interpolation, cell metrics (M3)
     sizing.py           geometric series, y+, sizing functions (M4; the GUI helpers were replaced by meshopt.py)
   optimizer/
@@ -133,7 +134,8 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
   move; suggest: root, planform kinks merged within 0.1 half-span, tip +/- 0.1 half-span, far field),
   chordwise divisions (camber vertex follows), all 16 airfoil vertices (advanced), exterior vertices
   (table, or drag in the plot; projected onto their boundary: top/bottom z = +-R, C-arc radius R,
-  outlet x = 2R, corners fixed), aileron layers, SPLIT/ARTIFICIOUS.
+  outlet x = 2R, corners fixed), aileron layers, SPLIT/ARTIFICIOUS (SPLIT moved to step 2 on 15.12.2026, with
+  plots of all boundaries).
 - Block layout plot (Bokeh) per slice: blocks coloured by status, hover with block number and corner
   angles, edge names e00-e10 (airfoil edges only when zoomed in), zoom presets.
 - Block check extended with skewness (corner angles < 10 or > 170 deg = warning); this flags the new

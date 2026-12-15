@@ -70,10 +70,9 @@ def main():
         a.step.value = mesh.title
         mesh.U.value, mesh.nu.value = 40.0, 1.5e-5
         print("2 flow: U", a.case.flow.U, "nu", a.case.flow.nu)
-        # 3. blocks: split, extra slice; save (recomputes the vertices for the new root chord)
-        blk = a.blocking
-        a.step.value = blk.title
-        blk.split.value = True
+        # 3. split (step 2), extra slice; save (recomputes the vertices for the new root chord)
+        a.step.value = a.domain.title
+        a.domain.split.value = True
         slc = a.slicing
         a.step.value = slc.title
         slc.add_y.value = 2.0

@@ -352,9 +352,13 @@ def scenario(r, url, login_png):
     r.do("T.radio('2. Domain')", 5)
     b.inject()
     r.shot("Step 2 · Domain", "The C-grid radius R in root chords (the domain reaches 2R downstream) and the "
-           "far-field plane beyond the tip; the plots show the domain and its patches.",
+           "far-field plane beyond the tip; the table and the plots show all boundaries of the mesh.",
            W_("C-grid radius R / root chord (mesh_scale)"),
-           also=[W_("Far field (symTip) at y (m)"), HAS("Root plane: C-domain")], where="right")
+           also=[W_("Far field (symTip) at y (m)"), HAS("Domain, root plane")], where="right")
+    r.do("T.check('Wing surface as wingUp / wingDown (SPLIT)', true)", 3)
+    r.shot("Step 2 · Wing surface", "<b>SPLIT</b>: the wing surface as two boundaries, wingUp and wingDown, instead "
+           "of one.", W_("Wing surface as wingUp / wingDown (SPLIT)"), also=[HAS("Boundaries of the mesh")],
+           where="right")
     r.shot("Step 2 · Make mesh", "One click for steps 3 and 4: it suggests the slices and the block vertices and "
            "optimises the cells for the targets of step 4. Each part can also be done by hand.", BTN(MAKE),
            click=BTN(MAKE), where="right")
@@ -413,12 +417,9 @@ def scenario(r, url, login_png):
            "<b>Discard</b>.", BTN("Suggest block vertices"), also=[TYPED("Tabulator", 0), HAS("blocks of layer")],
            where="right")
     r.do("T.click('Apply')", 4)
-    r.do("T.check('Wing surface as wingUp / wingDown (SPLIT)', true)", 3)
     r.shot("Step 3b · Exterior vertices and block check", "Below: the exterior vertices (on their boundary; drag "
-           "them too), the block check of all slices, and <b>SPLIT</b>: the wing surface as wingUp / wingDown.",
-           W_("Wing surface as wingUp / wingDown (SPLIT)"),
-           also=[HAS("Block vertices and block check"), HAS("Exterior vertices, block check and patches")],
-           where="left")
+           "them too) and the block check of all slices.", HAS("Block vertices and block check"),
+           also=[HAS("Exterior vertices and block check")], where="left")
 
     # ---------------- step 4 ---------------- #
     r.chapter("Step 4: Meshing")
