@@ -90,9 +90,8 @@ class VertexPanel:
             off = blocks.exterior_problems(c)
             self._off = off
             if off:
-                items.append(note("Exterior vertices {} are not on the outer boundary for R = {:.4g} m (R/c changed?). "
-                                  "Recompute the vertices or move them in step 3b.".format(
-                                      ", ".join(map(str, off)), blocks.radius(c)), "danger"))
+                msg = blocks.boundary_message(c)
+                items.append(note(msg[0].upper() + msg[1:] + ". The mesh is not built until then.", "danger"))
         items.append(self.block_check_view(state))
         if compact:
             self.side.objects = [self.status_line(state), self._details(state, items)]

@@ -172,7 +172,8 @@ gradings are not set here (step 4).
 status of step 3b):
 - Where the vertices come from: mshGen defaults, outdated, or custom.
 - Recompute button.
-- Warnings for missing mshGen defaults and for vertices off the outer boundary.
+- Warnings for missing mshGen defaults and for vertices off the outer boundary (e.g. custom vertices after a
+  change of the root chord or R/c). The mesh is not built while vertices are off the boundary.
 - Block check: errors for folded blocks, warnings for skewed ones (corners below 10° or above 170°).
 
 **4. Meshing** (editable)
@@ -226,7 +227,8 @@ status of step 3b):
 **5. Build & check**
 - **Options**: images (14 ParaView views; on by default), Fluent export (off by default for new
   cases), and the environment modules (Python, OpenFOAM, ParaView).
-- **Save and build mesh**: saves the case, runs the block check, then `Allrun.pre` with a live log.
+- **Save and build mesh**: saves the case, checks the blocks (valid, and all exterior vertices on the outer
+  boundary), then runs `Allrun.pre` with a live log.
   checkMesh also writes the quality fields (non-orthogonality, skewness, aspect ratio per cell), the
   cell centres and the sets of flagged cells and faces.
 - **Mesh (last build)**: the checkMesh summary, and next to it the **cells and faces that fail
@@ -392,6 +394,8 @@ on new NACA0012 (COARSE, MEDIUM) and FFA_W3_211 wings and a copy of MegAWES_wing
 optimiser of step 3b on new FFA_W3_211 and NACA0012 wings.
 - Its own vertices equal mshGen's.
 - The suggestion lowers the objective, passes the block check and has fewer cell faces above 40°.
+- From custom vertices of another root chord (1 m → 0.1 m and back), the suggestion puts every exterior vertex,
+  including the outlet corners 24 and 38, on the new boundary; before that the case must be refused for a build.
 - With --openfoam, both meshes are built: lower average non-orthogonality, and no failed check other
   than the aspect ratio.
 

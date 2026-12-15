@@ -5,6 +5,8 @@ On new wings (FFA_W3_211, NACA0012; created in a temporary folder):
   - the optimiser's own vertex computation equals mshGen's vertices in every slice
   - the suggestion (priority high) lowers the objective, passes mshGen's block check and has fewer cell faces
     above 40 deg (current cells) than mshGen's default vertices
+  - vertices of another root chord (custom, so not recomputed): not built, and the suggestion puts all exterior
+    vertices on the new boundary (the corners 24 and 38 stayed behind until 15.12.2026)
   - with --openfoam: the default and the suggested case are built (blockMesh, checkMesh) with the same cells;
     the suggestion must give a valid mesh with a lower average non-orthogonality (only the aspect ratio check may
     fail: the wall segments change length with the same cell counts, step 4 adapts the cells)
@@ -22,12 +24,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(HERE))))  # parent of the mshGen repository: import mshGen.tools_ai
 os.environ.setdefault("MPLBACKEND", "Agg")
-from mshGen.tools_ai.mesh import blockcheck, estimate  # noqa: E402
+from mshGen.tools_ai.mesh import blockcheck, blocks, estimate  # noqa: E402
 from mshGen.tools_ai.optimizer import blockopt  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: E402
 from mshGen.tools_ai.airfoils.library import AirfoilData  # noqa: E402
 from mshGen.tools_ai.openfoam.runner import checkmesh_summary, run_allrun  # noqa: E402
 from mshGen.tools_ai.case.writer import write_case  # noqa: E402
+from mshGen.tools_ai.wing.planform import Planform  # noqa: E402
 
 FOCUS = "high (0.25 chord)"
 
@@ -43,10 +46,29 @@ def build(folder, case):
     return s
 
 
+def check_other_chord(tmp, c0, c1):
+    '''Custom vertices laid out for root chord c0, then the chord changes to c1.'''
+    c = geometry.new_wing_case("m7_chord_{:g}".format(c0), "NACA0012", cases_dir=tmp,
+                               planform=Planform(half_span=5.5 * c0, root_chord=c0, tip_chord=c0))
+    f = os.path.join(tmp, c.name, c.airfoil.file)
+    c.blocks.vertex_source, c.blocks.defaults_key = "custom", None
+    assert blocks.boundary_message(c) is None
+    geometry.set_stations(c, Planform(half_span=5.5 * c1, root_chord=c1, tip_chord=c1).to_stations())
+    assert {24, 38} <= set(blocks.exterior_problems(c)) and "24" in blocks.boundary_message(c)
+    r = blockopt.suggest(c, AirfoilData(c.airfoil.name, f), f, max_evals=300)
+    c.blocks.exterior_points = r["exterior_points"]
+    R = blocks.radius(c)
+    assert not blocks.exterior_problems(c, tol=1e-9), blocks.exterior_problems(c, tol=1e-9)
+    assert r["exterior_points"][2] == [2 * R, R] and r["exterior_points"][16] == [2 * R, -R]
+    print("OK    root chord {:g} -> {:g} m: all exterior vertices on the boundary of R = {:g} m".format(c0, c1, R))
+
+
 def main():
     openfoam, keep = "--openfoam" in sys.argv, "--keep" in sys.argv
     tmp = tempfile.mkdtemp(prefix="mshgen_m7_")
     try:
+        check_other_chord(tmp, 1.0, 0.1)
+        check_other_chord(tmp, 0.1, 1.0)
         for name in ("FFA_W3_211", "NACA0012"):
             c = geometry.new_wing_case("m7_" + name, name, cases_dir=tmp)
             f = os.path.join(tmp, c.name, c.airfoil.file)

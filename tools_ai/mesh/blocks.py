@@ -13,6 +13,7 @@ Airfoil vertices 0-15 (positions along the suction / pressure / camber splines, 
 Exterior vertices 22-38 (x, z in m)
   - EXTERIOR_KIND: where each vertex lives (outer boundary, outlet, wake line)
   - move_exterior: move a vertex and keep it on its boundary
+  - exterior_problems, boundary_message: vertices off their boundary (not built)
 Domain
   - set_mesh_scale, set_far_field
 Any edit of the vertices makes them "custom" (no automatic recompute of mshGen's defaults).
@@ -362,6 +363,16 @@ def exterior_problems(case, tol=1e-2):
             if math.hypot(px - x, pz - z) > tol * R:
                 out.append(vid)
     return out
+
+
+def boundary_message(case):
+    '''Text about exterior vertices off the outer boundary, None if there are none. Such a mesh can pass the block
+    check and blockMesh, but its domain is not the one of step 2: the GUI and mshgen_case.py do not build it.'''
+    off = exterior_problems(case)
+    if not off:
+        return None
+    return ("exterior vertices {} are not on the outer boundary for R = {:.4g} m (root chord or R/c changed?); "
+            "recompute the block vertices or move them in step 3b".format(", ".join(map(str, off)), radius(case)))
 
 
 # ---------------------------------------------------------------------------------------------- #

@@ -2,7 +2,7 @@
 build.py: step 5 of the GUI, build and check
 
 Options:  Fluent export, images (ParaView views), environment modules
-Build:    save the case, block check, Allrun.pre with a live log
+Build:    save the case, block check and outer boundary check, Allrun.pre with a live log
 Results:  checkMesh summary next to the cells and faces that fail checkMesh or have a lower quality (top and side
           view, tools_ai/quality/meshquality.py), Fluent zones, AI summary of the mesh (Claude, tools_ai/ai/aisummary.py), 3D view of the
           wall patches (Plotly), images
@@ -23,6 +23,7 @@ from bokeh.plotting import figure
 from mshGen.tools_ai.ai import aisummary  # noqa: E402
 from mshGen.tools_ai.quality import meshquality  # noqa: E402
 from mshGen.tools_ai.case.case import mesh_key, save_build_key  # noqa: E402
+from mshGen.tools_ai.mesh import blocks  # noqa: E402
 from mshGen.tools_ai.openfoam.results import fluent_zones, measured_yplus, wall_surfaces  # noqa: E402
 from mshGen.tools_ai.openfoam.runner import checkmesh_summary, run_allrun, run_quality  # noqa: E402
 from ui.common import bokeh, note, table
@@ -434,7 +435,8 @@ class BuildStep:
         folder = self.app.folder
         if not ok:
             self.build_btn.disabled = False
-            self.app.notify("error", "Build not started: the case has problems or invalid blocks (see step 1)")
+            self.app.notify("error", "Build not started: " + (blocks.boundary_message(self.app.case) or
+                                                            "the case has problems or invalid blocks (see steps 1 and 3b)"))
             return
         with _BUILDING_LOCK:
             if folder in _BUILDING:

@@ -12,10 +12,10 @@ computed directly from the splines (exactly as mshGen places them) and the exter
   - spreading: neighbouring segments on the wall and on the outer boundary of similar length
 Variables: airfoil vertices 1, 3, 4, 6, 7, 9, 10, 11 (along their spline; the camber vertices follow them)
 and exterior vertices 22 (x, z), 23 (z), 25-28, 34-37 (x on top / bottom), 30-32 (angle on the C-arc);
-29 and 33 sit at the junction of the C-arc and the straight top / bottom (x = 0). Constraints: order along
-every spline and boundary with a minimum gap, all blocks valid in every evaluated slice. Search: coordinate
-pattern search (only improvements are kept) from the current vertices and from a layout following the wall
-normals; the result is checked with mshGen's vertices (block check of all slices).
+29 and 33 sit at the junction of the C-arc and the straight top / bottom (x = 0), 24 and 38 at the outlet corners
+(2R, +-R). Constraints: order along every spline and boundary with a minimum gap, all blocks valid in every
+evaluated slice. Search: coordinate pattern search (only improvements are kept) from the current vertices and
+from a layout following the wall normals; the result is checked with mshGen's vertices (block check of all slices).
 '''
 import copy
 import math
@@ -24,7 +24,7 @@ import numpy as np
 from scipy.interpolate import splev
 
 from mshGen.tools_ai.mesh.blockcheck import BLOCKS_2D
-from mshGen.tools_ai.mesh.blocks import aileron_slices, division_problems, radius, tip_slice
+from mshGen.tools_ai.mesh.blocks import aileron_slices, division_problems, exterior_problems, radius, tip_slice
 from mshGen.tools_ai.mesh.estimate import layer_types
 from mshGen.tools_ai.wing.planform import section_params
 
@@ -321,6 +321,7 @@ class Problem:
                 ext[1] = [2 * R, val * R]
         if "exterior" in self.move:
             ext[29 - 22], ext[33 - 22] = [0.0, R], [0.0, -R]
+            ext[24 - 22], ext[38 - 22] = [2 * R, R], [2 * R, -R]     # follow R (the chord or R/c may have changed)
         if "airfoil" in self.move:
             pts = camber_rule(pts, self.pts0)
         return pts, ext
@@ -545,6 +546,7 @@ def _rounded(prob, pts, ext):
         for v in BOTTOM + [33]:
             re[v - 22][1] = -R
         re[1][0] = 2 * R
+        re[24 - 22], re[38 - 22] = [2 * R, R], [2 * R, -R]
         for v in ARC:
             a = math.atan2(re[v - 22][1], re[v - 22][0])
             re[v - 22] = [R * math.cos(a), R * math.sin(a)]
@@ -559,7 +561,9 @@ def suggest(case, airfoil, airfoil_file, move="airfoil and exterior vertices", f
     '''
     from mshGen.tools_ai.mesh.blockcheck import check
     prob = Problem(case, airfoil, MOVE.get(move, move), FOCUS.get(focus, focus))
-    j_now = prob.objective(prob.pts0, prob.ext0)
+    # Current vertices off the outer boundary (e.g. the chord or R/c changed): not a layout to compare with
+    off = "exterior" in prob.move and exterior_problems(case)
+    j_now = INFEASIBLE if off else prob.objective(prob.pts0, prob.ext0)
     starts = [("current vertices", prob.pts0, prob.ext0)]
     if "exterior" in prob.move:
         pts = prob.pts0

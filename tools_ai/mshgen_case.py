@@ -8,7 +8,7 @@ Usage (Anaconda module loaded):
     python tools_ai/mshgen_case.py write <case>
     python tools_ai/mshgen_case.py new <case_name> <airfoil>    (new wing: library airfoil or NACA designation, e.g.
                                                       4412, 23012, 65A004; default planform)
-    python tools_ai/mshgen_case.py blocks <case>                (block check: inverted/folded blocks)
+    python tools_ai/mshgen_case.py blocks <case>                (block check: folded blocks, vertices off the boundary)
     python tools_ai/mshgen_case.py build <case> [--images] [--force]   (write + block check + Allrun.pre)
     python tools_ai/mshgen_case.py check <case>                 (checkMesh summary)
 <case> is a case name in mshGen/cases or a path to a case folder.
@@ -30,9 +30,11 @@ def case_dir(arg):
 
 
 def block_problems(folder):
-    from mshGen.tools_ai.mesh import blockcheck
+    '''Invalid blocks and exterior vertices off the outer boundary.'''
+    from mshGen.tools_ai.mesh import blockcheck, blocks
     case = Case.load(folder)
-    return blockcheck.check(case, os.path.join(folder, case.airfoil.file))
+    off = blocks.boundary_message(case)
+    return blockcheck.check(case, os.path.join(folder, case.airfoil.file)) + ([off] if off else [])
 
 
 def print_summary(s):
@@ -64,7 +66,8 @@ def main():
     p = sub.add_parser("build")
     p.add_argument("case")
     p.add_argument("--images", action="store_true")
-    p.add_argument("--force", action="store_true", help="build even if the block check fails")
+    p.add_argument("--force", action="store_true",
+                   help="build even if the block check fails or vertices are off the boundary")
     a = ap.parse_args()
 
     if a.cmd == "list":
@@ -99,7 +102,7 @@ def main():
         write_case(folder)
         problems = block_problems(folder)
         if problems and not a.force:
-            sys.exit("Invalid blocks (blockMesh would fail; --force to build anyway):\n" + "\n".join(problems))
+            sys.exit("Block problems (--force to build anyway):\n" + "\n".join(problems))
         code = run_allrun(folder, images=a.images)
         print_summary(checkmesh_summary(folder))
         sys.exit(code)

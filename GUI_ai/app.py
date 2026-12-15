@@ -24,7 +24,7 @@ import panel as pn
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # parent of the mshGen repository: import mshGen.tools_ai
 from mshGen.tools_ai.airfoils import library as airfoils  # noqa: E402
-from mshGen.tools_ai.mesh import blockcheck, estimate  # noqa: E402
+from mshGen.tools_ai.mesh import blockcheck, blocks, estimate  # noqa: E402
 from mshGen.tools_ai.case import geometry  # noqa: E402
 from mshGen.tools_ai import paths  # noqa: E402
 from ui import quotes  # noqa: E402
@@ -216,7 +216,8 @@ class App:
             if state == "outdated":
                 out[self.blocking.title] = "warn"
             else:
-                out[self.blocking.title] = "bad" if blockcheck.problems_of(c, self.layout()) else "ok"
+                bad = blocks.exterior_problems(c) or blockcheck.problems_of(c, self.layout())
+                out[self.blocking.title] = "bad" if bad else "ok"
         except Exception:  # noqa: BLE001
             out[self.blocking.title] = "bad"
         try:
@@ -366,6 +367,7 @@ class App:
                     then(False)
                 return
             msgs, problems, block_problems = result
+            off = None if problems else blocks.boundary_message(case)
             self.saved_json = _json(self.case)
             self.airfoil_file = os.path.join(folder, case.airfoil.file)
             if problems:
@@ -373,11 +375,13 @@ class App:
             elif block_problems:
                 self.notify("warning", "Saved, but {} blocks are invalid (blockMesh would fail): {}".format(
                     len(block_problems), block_problems[0]))
+            elif off:
+                self.notify("warning", "Saved, but the mesh cannot be built: " + off)
             else:
                 self.notify("success", "Saved cases/" + case.name + (" (" + ", ".join(msgs) + ")" if msgs else ""))
             self.changed(refresh_step=True)
             if then:
-                then(not problems and not block_problems)
+                then(not problems and not block_problems and not off)
         self.run_background(job, done)
 
     # ---------------- new case ---------------- #

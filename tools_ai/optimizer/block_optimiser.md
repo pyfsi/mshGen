@@ -121,6 +121,8 @@ These are hard limits: a layout that breaks one is not accepted.
 - Order along the outer boundary, with minimum gaps of 0.05 R on the straight top / bottom and
   0.15 rad (about 9°) on the C-arc. mshGen's defaults use 0.07–0.09 R.
 - Near-wake length (TE → 22) between 0.2 and 2 root chords, 22 inside the domain, 23 inside the outlet.
+- 29 and 33 at x = 0 and the outlet corners 24 and 38 at (2R, ±R), for the current R. If the current vertices
+  are off the outer boundary (root chord or R/c changed), they only serve as a start, not as the layout to beat.
 - Every active block valid (no folded or inverted corner) in every evaluated slice.
 - After the search, mshGen's own vertices of **all** slices (including aileron slices) must pass the
   block check.
