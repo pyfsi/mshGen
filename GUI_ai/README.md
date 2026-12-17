@@ -253,8 +253,23 @@ status of step 3b):
   (whole domain or zoomed to the wing; click a legend entry to hide a group; hover for the value and
   position). For a mesh built before this was part of the build: **Analyse the mesh quality** runs
   checkMesh again (about 30 s).
-- **Fluent mesh**: zones (type, faces; `inlet` is written as pressure-outlet, so set velocity-inlet
-  in Fluent).
+- **Fluent mesh**: zones (type, faces). `foamMeshToFluent` only knows walls and symmetry planes, so the
+  build corrects the other boundaries afterwards (`tools_ai/fluent_conversion/convert.py`): `inlet` is a
+  velocity-inlet, `outlet` a pressure-outlet and `frontAndBack` (2D) a symmetry plane. The inlet gets the
+  inflow of the test run (step 6): the velocity components from V and the angle of attack. The turbulence
+  of the inlet and the outlet (backflow) is that of the test run, which uses Fluent's defaults: intensity
+  5 % and viscosity ratio 10, for every turbulence model chosen in Fluent.
+  Fluent's reference values are set too, the same as in the test run: the projected area of the half wing
+  (the mesh is a half wing, with a symmetry plane at the root), the mean aerodynamic chord, V, and the
+  density of Fluent's air. The moment centre and the lift and drag directions belong to the force reports
+  in Fluent: set them there (lift: (-sin α, 0, cos α), drag: (cos α, 0, sin α)).
+  After a change of V, the viscosity or the angle of attack, **Update the boundary conditions and
+  reference values** writes them into the file without a new build.
+  - Set in Fluent yourself: the turbulence model, and the material if nu of the case is not the default.
+    New cases start with nu = 1.4607e-5 m²/s, Fluent's default air (1.7894e-5 kg/(m s) / 1.225 kg/m³).
+  - The gauge pressure of the outlet is Fluent's default 0, the pressure of the test run.
+  - Difference with the test run: there the inlet lets the flow leave where it points outwards
+    (freestreamVelocity), a velocity-inlet prescribes the velocity everywhere.
 - **AI summary of the mesh**: Claude (`claude-opus-5-5`) reviews the mesh: what is good, a suggested
   modelling approach (turbulence model, wall treatment for the y+, ...), what can be improved, things
   to consider and assumptions, a crazy idea, and a motivating end ("Finally, don't forget to bring
@@ -282,7 +297,7 @@ about 1 s per iteration on 16 cores for 1.4 million cells)
   every step: next to a 29-process Fluent job, a 34-core test run took 2 minutes per iteration.
 - **Settings of the test run**: a table of everything else: steady incompressible RANS (SIMPLE),
   freestream velocity/pressure at the inlet and outlet, no-slip walls with Spalding's wall function
-  (any y+), symmetry at the root and the far field, 0.5 % inflow turbulence with ν_t/ν = 10,
+  (any y+), symmetry at the root and the far field, Fluent's default inflow turbulence (5 %, ν_t/ν = 10),
   linearUpwind for U and upwind for the turbulence, force coefficients on the half wing (reference
   values exact for the planform rows: the projected area, the mean aerodynamic chord and the moment
   about its quarter chord), the write interval (every iterations/10, at least 20).
@@ -298,7 +313,9 @@ about 1 s per iteration on 16 cores for 1.4 million cells)
   until the reset tool.
 - The results below are read at every write while the solver runs:
   - **y+**: per wall patch, the solution's min / average / max next to the prediction of step 4 (flat
-    plate, local chord) and the target; y+ along the airfoil at the selected section.
+    plate, local chord) and the target; y+ along the airfoil at a section, with the buffer layer
+    (5 < y+ < 30) shaded and the target dashed. The section is chosen here or at the pressure
+    distribution; both, and the contours, show the same section.
   - **Pressure distribution**: Cp along the upper and lower side at a section (the row of wall faces
     nearest to the section plane; red x: reversed flow at the wall). The side of a face comes from the
     patch (wingUp / wingDown) or, for a wing surface that is not split, from the geometry: the section
@@ -424,7 +441,10 @@ earlier quality optimiser at a fixed cell count (`tools_ai/quality/quality.py`, 
 **test_m5** (`python GUI_ai/tests/test_m5.py`, about 5 minutes, needs OpenFOAM and ParaView):
 - The full chain is driven through the app: new wing, planform, flow, split and an extra slice, the
   mesh optimiser (COARSE, y+ 30), then the build with Fluent and images.
-- It checks the cells, y+ measured per wall patch, the Fluent zones, the 14 images and the 3D view.
+- It checks the cells, y+ measured per wall patch, the Fluent zones, inlet and reference values, the 14 images and
+  the 3D view.
+- `--conversion`: only the Fluent boundary types, inlet and reference values, on a small text file (no OpenFOAM,
+  seconds).
 
 **test_m4** (`python GUI_ai/tests/test_m4.py [--openfoam]`): the sizing functions of `tools_ai/mesh/sizing.py`
 (the step 4 helpers before the mesh optimiser).

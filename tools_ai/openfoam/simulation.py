@@ -7,8 +7,8 @@ cores, free-stream velocity V (case.flow.U), angle of attack, turbulence model, 
 
 Set-up (DEFAULTS, shown in the GUI): steady incompressible RANS (simpleFoam, SIMPLE), freestream velocity and
 pressure at the inlet and outlet (the flow direction set by the angle of attack in the x-z plane), no-slip walls with
-Spalding's wall function (any y+), symmetry at the root and the far-field side, 0.5 % inflow turbulence with a
-viscosity ratio of 10, second-order upwind for U and first order for the turbulence, limited corrections for the
+Spalding's wall function (any y+), symmetry at the root and the far-field side, the default inflow turbulence of
+Fluent (intensity 5 %, viscosity ratio 10), second-order upwind for U and first order for the turbulence, limited corrections for the
 non-orthogonality.
 
 Outputs (function objects, read while the solver runs): residuals (log), force coefficients (every iteration),
@@ -35,9 +35,13 @@ TURBULENCE = {"kOmegaSST": "k-omega SST", "SpalartAllmaras": "Spalart-Allmaras",
               "laminar": "laminar (no turbulence model)"}
 FIELDS = {"kOmegaSST": ["k", "omega", "nut"], "SpalartAllmaras": ["nuTilda", "nut"],
           "realizableKE": ["k", "epsilon", "nut"], "laminar": []}
-INTENSITY = 0.005           # inflow turbulence intensity
+# inflow turbulence: the defaults of Fluent ("Intensity and Viscosity Ratio"), with Fluent's k, omega and epsilon
+INTENSITY = 0.05            # inflow turbulence intensity
 VISCOSITY_RATIO = 10.0      # inflow nu_t / nu
-NUTILDA_RATIO = 3.0         # Spalart-Allmaras inflow nuTilda / nu
+NUTILDA_RATIO = 10.0        # Spalart-Allmaras inflow nuTilda / nu: what Fluent makes of its viscosity ratio 10
+# runs without "inflow_turbulence" in settings.json (before 17.12.2026)
+RUNS_BEFORE = {"kOmegaSST": "intensity 0.5 %, nu_t/nu = 10", "realizableKE": "intensity 0.5 %, nu_t/nu = 10",
+               "SpalartAllmaras": "nuTilda/nu = 3"}
 WAKE_PLANES = (0.5, 3.0)    # crossflow planes behind the most downstream trailing edge, in tip chords
 NOSE = 0.05                 # x/c of the nose, left out of the reversed-flow test (see reversed_flow)
 CP_GRID = (0.0, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0)   # x/c (AI facts)
@@ -87,6 +91,22 @@ def inflow(case):
             "liftDir": (-math.sin(a), 0.0, math.cos(a)), "dragDir": (math.cos(a), 0.0, math.sin(a))}
 
 
+def inflow_turbulence(case, values=False):
+    '''The inflow turbulence as text (with the values of the variables of the turbulence model).'''
+    model, inf = case.simulation.turbulence, inflow(case)
+    if model == "laminar":
+        return "-"
+    if model == "SpalartAllmaras":
+        return "nuTilda/nu = {:g}".format(NUTILDA_RATIO) + (", nuTilda = {:.3g} m2/s".format(inf["nuTilda"])
+                                                            if values else "")
+    text = "intensity {:g} %, nu_t/nu = {:g}".format(100 * INTENSITY, VISCOSITY_RATIO)
+    if values:
+        text += ": k = {:.3g} m2/s2, ".format(inf["k"]) + ("omega = {:.3g} 1/s".format(inf["omega"])
+                                                           if model == "kOmegaSST" else
+                                                           "epsilon = {:.3g} m2/s3".format(inf["epsilon"]))
+    return text
+
+
 WALL_BCS = {"kOmegaSST": "k: kqRWallFunction; omega: omegaWallFunction",
             "realizableKE": "k: kqRWallFunction; epsilon: epsilonWallFunction", "SpalartAllmaras": "nuTilda: 0"}
 
@@ -122,8 +142,8 @@ def settings_table(case):
                                    "wing keeps its twist): U = ({:.4g}, 0, {:.4g}) m/s".format(
                                        V, sim.alpha, inf["U"][0], inf["U"][2])),
         ("viscosity, Reynolds number", "nu = {:g} m2/s, Re = {:.3g} (root chord {:g} m)".format(nu, V * c0 / nu, c0)),
-        ("inflow turbulence", "intensity {:g} %, nu_t/nu = {:g}: k = {:.3g} m2/s2, omega = {:.3g} 1/s".format(
-            100 * INTENSITY, VISCOSITY_RATIO, inf["k"], inf["omega"]) if sim.turbulence != "laminar" else "-")]
+        ("inflow turbulence", inflow_turbulence(case, values=True)
+         + (" (the default of Fluent)" if sim.turbulence != "laminar" else ""))]
     rows += [(k, fixed[k]) for k in ("inlet and outlet (C-boundary, back)", "walls", "root and far-field side",
                                      "schemes", "linear solvers, relaxation")]
     rows += [
@@ -262,6 +282,7 @@ def write_run(case, case_folder):
     open(os.path.join(run, "run.foam"), "w").close()
     with open(os.path.join(run, SETTINGS_FILE), "w") as fh:
         json.dump({"V": case.flow.U, "nu": case.flow.nu, "alpha": sim.alpha, "turbulence": model,
+                   "inflow_turbulence": inflow_turbulence(case),
                    "iterations": sim.iterations, "cores": sim.cores, "sections": sections(case),
                    "wake_planes": wake_planes(case), "walls": walls, "reference": reference(case),
                    "mesh_time": _mesh_time(case_folder)}, fh, indent=1)
@@ -1018,8 +1039,8 @@ def solution_facts(case, case_folder, airfoil, run, quality_groups=None, yplus_p
     facts = {"run": {
         "turbulence model": TURBULENCE.get(model, model),
         "free-stream velocity (m/s)": V, "angle of attack (deg)": st.get("alpha"),
-        "Reynolds number (root chord)": _r(V * c0 / case.flow.nu), "Mach number": _r(V / 340.0, 3),
-        "inflow turbulence": "intensity {:g} %, nu_t/nu {:g}".format(100 * INTENSITY, VISCOSITY_RATIO),
+        "Reynolds number (root chord)": _r(V * c0 / float(st.get("nu", case.flow.nu))), "Mach number": _r(V / 340.0, 3),
+        "inflow turbulence": st.get("inflow_turbulence", RUNS_BEFORE.get(model, "-")),
         "set-up": dict(setup_rows(model) if model in TURBULENCE else []),
         "iterations requested": st.get("iterations"), "cores": st.get("cores"),
         "written every (iterations)": write_interval(st.get("iterations", case.simulation.iterations)),

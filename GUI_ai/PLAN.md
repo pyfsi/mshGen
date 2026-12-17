@@ -84,6 +84,8 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
     runner.py           runs Allrun.pre, streams the log, parses checkMesh
     results.py          built mesh: y+ per wall patch, patches, wall surfaces, Fluent zones (M4, M5)
     simulation.py       test run of step 6 (simpleFoam)
+  fluent_conversion/
+    convert.py          boundary types, inflow and reference values of the .msh of foamMeshToFluent (as step 6)
   ai/
     aisummary.py        AI summary of a mesh, AI review of a test run (Claude Code CLI)
   visualization/
@@ -199,7 +201,7 @@ tools_ai/                  everything without a GUI dependency (mshGen.tools_ai.
 - Step 5 (build & check): options Fluent export (case.json `environment.fluent`), images, environment
   modules (python/OpenFOAM/ParaView, case.json `environment`); results: checkMesh, y+ per wall patch
   measured on the mesh (automatic after a build), patches (type, faces), Fluent zones (types, face counts,
-  read from the .msh; hint that `inlet` is written as pressure-outlet), 3D view of the wall patches with
+  read from the .msh; since 15.12.2026 the types and the inlet values are corrected after the export), 3D view of the wall patches with
   cell edges (Plotly, from the polyMesh), image gallery.
 - ParaView images for any case: `tools_ai/visualization/visualize_mesh.py` reads `images.json` (written by the writer,
   `tools_ai/visualization/views.py`): patch names, root LE/TE/chord, first wall cell, R, tip section, cut position (45 % of

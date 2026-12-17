@@ -6,8 +6,8 @@ Inputs:   cores, free-stream velocity V (the case's flow.U), angle of attack, tu
 Run:      saves the case, writes <case>/run/ and runs Allrun (decomposePar, mpirun simpleFoam, reconstructPar) in the
           background; Stop asks simpleFoam to write the current iteration and end
 Results (updated while the solver runs): convergence (residuals, force coefficients), y+ of the solution next to the
-          prediction, pressure distribution at a section and on the wing, contours of pressure and velocity at the
-          section, the tip vortex in crossflow planes, and an AI review of the solution (Claude through Claude Code)
+          prediction and along a section (with the buffer layer), pressure distribution at a section and on the wing,
+          contours of pressure and velocity at the section, the tip vortex in crossflow planes, and an AI review of the solution (Claude through Claude Code)
 '''
 import datetime
 import io
@@ -21,7 +21,7 @@ from collections import deque
 import numpy as np
 import pandas as pd
 import panel as pn
-from bokeh.models import ColumnDataSource, HoverTool, Range1d, Span
+from bokeh.models import ColumnDataSource, HoverTool, Range1d
 from bokeh.palettes import Category10
 from bokeh.plotting import figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -45,6 +45,8 @@ PARSE_EVERY = 2.0           # s between reading the log and the force coefficien
 RUN_LABEL = "Save and run (Allrun)"
 RUN_ANYWAY = "Run anyway (machine busy)"
 CONFIRM_FOR = 60.0          # s: a second click on Run within this time starts the run on a busy machine
+BUFFER_LAYER = (5.0, 30.0)  # y+ between the viscous sublayer and the log layer
+SIDES = (("upper", "#1f77b4"), ("lower", "#2ca02c"))
 
 
 def section(title):
@@ -54,6 +56,31 @@ def section(title):
 def _procs(busy):
     n = int(round(busy))
     return "{} busy process{}".format(n, "" if n == 1 else "es")
+
+
+def yplus_figure(cp, target=None):
+    '''y+ along the upper and lower side of a section (sm.cp_section), with the buffer layer shaded and the target.'''
+    f = figure(title="y+ along the airfoil at y = {:.4g} m".format(cp["y"]), height=300, sizing_mode="stretch_width",
+               tools="pan,wheel_zoom,box_zoom,reset,save")
+    f.toolbar.logo = None
+    f.xaxis.axis_label, f.yaxis.axis_label = "x / c", "y+"
+    lo, hi = BUFFER_LAYER
+    f.hstrip(y0=[lo], y1=[hi], fill_color="#8a8f98", fill_alpha=0.28, line_color=None,
+             legend_label="buffer layer ({:g} < y+ < {:g})".format(lo, hi))
+    curves, top = [], [hi, target or 0.0]
+    for side, col in SIDES:
+        o = cp[side]
+        if "yPlus" in o and len(o["s"]):
+            f.line(o["s"], o["yPlus"], color=col, legend_label=side + " side", line_width=1.6)
+            curves.append(f.scatter(o["s"], o["yPlus"], color=col, size=4))
+            top.append(float(np.max(o["yPlus"])))
+    if target:
+        f.hspan(y=[target], line_dash="dashed", line_color="black", legend_label="target {:g}".format(target))
+    f.y_range = Range1d(0, 1.05 * max(top))             # the buffer layer and the target are always in view
+    if curves:
+        f.x_range.renderers = curves
+    f.add_tools(HoverTool(renderers=curves, tooltips=[("x/c", "@x{0.000}"), ("y+", "@y{0.0}")]))
+    return f
 
 
 def _png(fig):
@@ -244,9 +271,13 @@ class SimulationStep:
         self.force_src = ColumnDataSource(dict(it=[], Cl=[], Cd=[], Cm=[]))
         self.conv = pn.Row(*self._conv_figs(), sizing_mode="stretch_width")
         # results at write times
+        # the section of the plots, chosen at the y+ or at the pressure (both show the same section)
+        self.yplus_sel = pn.widgets.Select(name="Section", options=[], width=260)
         self.section_sel = pn.widgets.Select(name="Section", options=[], width=260)
-        self.section_sel.param.watch(lambda e: self.update_results(force=True), "value")
+        for w in (self.yplus_sel, self.section_sel):
+            w.param.watch(self.on_section, "value")
         self.yplus_box = pn.Column(sizing_mode="stretch_width")
+        self.yplus_plot = pn.Column(sizing_mode="stretch_width")
         self.cp_box = pn.Column(sizing_mode="stretch_width")
         self.contour_box = pn.Column(sizing_mode="stretch_width")
         self.vortex_box = pn.Column(sizing_mode="stretch_width")
@@ -282,7 +313,7 @@ class SimulationStep:
             s.data = dict(it=[], r=[])
         self.force_src.data = dict(it=[], Cl=[], Cd=[], Cm=[])
         self._conv_set = {}                 # another run or case: the ranges follow the data again
-        for box in (self.yplus_box, self.cp_box, self.contour_box, self.vortex_box):
+        for box in (self.yplus_box, self.yplus_plot, self.cp_box, self.contour_box, self.vortex_box):
             box.objects = []
         self.log.object = ""
 
@@ -374,7 +405,7 @@ class SimulationStep:
             out.append(note("The mesh was built again after this run: the results below belong to the old mesh.",
                             "warning"))
         out += section("Convergence") + [self.conv]
-        out += section("y+ of the solution and the prediction") + [self.yplus_box]
+        out += section("y+ of the solution and the prediction") + [self.yplus_box, self.yplus_sel, self.yplus_plot]
         out += section("Pressure distribution") + [self.section_sel, self.cp_box]
         out += section("Contours of pressure and velocity") + [self.contour_box]
         if c.dim == "3D":
@@ -597,6 +628,24 @@ class SimulationStep:
         return " · ".join(parts)
 
     # ---------------- results at write times ---------------- #
+    def _set_sections(self, value, options=None):
+        '''Both section selectors, without updating the results.'''
+        self._updating = True
+        try:
+            for w in (self.yplus_sel, self.section_sel):
+                if options is not None:
+                    w.options = options
+                if value is not None:
+                    w.value = value
+        finally:
+            self._updating = False
+
+    def on_section(self, event):
+        if self._updating:
+            return
+        self._set_sections(event.new)
+        self.update_results(force=True)
+
     def update_results(self, force=False):
         run = self.run_dir
         times = sm.surface_times(run)
@@ -612,13 +661,7 @@ class SimulationStep:
         secs = s.get("sections", [])
         opts = {"y = {:g} m".format(y): y for y in secs}
         if list(self.section_sel.options) != list(opts):
-            self._updating = True
-            try:
-                self.section_sel.options = opts
-                if secs:
-                    self.section_sel.value = secs[len(secs) // 2]
-            finally:
-                self._updating = False
+            self._set_sections(secs[len(secs) // 2] if secs else None, opts)
         key = (times[-1], self.section_sel.value)
         if (key == self._shown_time and not force) or self._busy:
             return
@@ -689,24 +732,12 @@ class SimulationStep:
                          "average / predicted": "{:.2f}".format(arr[-1, 3] / p) if p else ""})
         ytab = pn.widgets.Tabulator(pd.DataFrame(rows), show_index=False, disabled=True, layout="fit_data_table",
                                     sizing_mode="stretch_width")
-        items = [pn.pane.Markdown("_Iteration {}. Target of the mesh: y+ {}. The prediction uses the flat-plate skin "
-                                  "friction with the local chord (step 4); the solution's y+ follows from its wall shear "
-                                  "stress._".format(t, "{:g}".format(target) if target else "-")), ytab]
+        self.yplus_box.objects = [
+            pn.pane.Markdown("_Iteration {}. Target of the mesh: y+ {}. The prediction uses the flat-plate skin "
+                             "friction with the local chord (step 4); the solution's y+ follows from its wall shear "
+                             "stress._".format(t, "{:g}".format(target) if target else "-")), ytab]
         cp = res["cp"]
-        if cp:
-            f = figure(title="y+ along the airfoil at y = {:.4g} m".format(cp["y"]), height=280,
-                       sizing_mode="stretch_width", tools="pan,wheel_zoom,box_zoom,reset,save")
-            f.toolbar.logo = None
-            f.xaxis.axis_label, f.yaxis.axis_label = "x / c", "y+"
-            for side, col in (("upper", "#1f77b4"), ("lower", "#2ca02c")):
-                o = cp[side]
-                if "yPlus" in o and len(o["s"]):
-                    f.line(o["s"], o["yPlus"], color=col, legend_label=side + " side")
-                    f.scatter(o["s"], o["yPlus"], color=col, size=3)
-            if target:
-                f.add_layout(Span(location=target, dimension="width", line_dash="dashed", line_color="black"))
-            items.append(bokeh(f))
-        self.yplus_box.objects = items
+        self.yplus_plot.objects = [bokeh(yplus_figure(cp, target))] if cp else []
         # pressure distribution
         items = []
         if cp:
@@ -716,7 +747,7 @@ class SimulationStep:
             f.toolbar.logo = None
             f.xaxis.axis_label, f.yaxis.axis_label = "x / c", "Cp"
             f.y_range.flipped = True
-            for side, col in (("upper", "#1f77b4"), ("lower", "#2ca02c")):
+            for side, col in SIDES:
                 o = cp[side]
                 if not len(o["s"]):
                     continue

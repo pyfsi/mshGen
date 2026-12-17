@@ -7,6 +7,7 @@ Results:  checkMesh summary next to the cells and faces that fail checkMesh or h
           view, tools_ai/quality/meshquality.py), Fluent zones, AI summary of the mesh (Claude, tools_ai/ai/aisummary.py), 3D view of the
           wall patches (Plotly), images
 '''
+import copy
 import datetime
 import glob
 import json
@@ -22,10 +23,12 @@ from bokeh.plotting import figure
 
 from mshGen.tools_ai.ai import aisummary  # noqa: E402
 from mshGen.tools_ai.quality import meshquality  # noqa: E402
-from mshGen.tools_ai.case.case import mesh_key, save_build_key  # noqa: E402
+from mshGen.tools_ai.case.case import NU_AIR, mesh_key, save_build_key  # noqa: E402
+from mshGen.tools_ai.fluent_conversion import convert  # noqa: E402
 from mshGen.tools_ai.mesh import blocks  # noqa: E402
 from mshGen.tools_ai.openfoam.results import fluent_zones, measured_yplus, wall_surfaces  # noqa: E402
 from mshGen.tools_ai.openfoam.runner import checkmesh_summary, run_allrun, run_quality  # noqa: E402
+from mshGen.tools_ai.openfoam.simulation import INTENSITY, VISCOSITY_RATIO, inflow  # noqa: E402
 from ui.common import PATCH_COLORS, bokeh, note, table
 from ui.view3d import View3D
 
@@ -76,6 +79,10 @@ class BuildStep:
                                                   button_type="primary", width=260)
         self.q_zoom.param.watch(lambda e: self.set_quality_zoom(), "value")
         self._q_ranges = []                     # per plot: (x range, y range, extents {zoom: (x0, x1, y0, y1)})
+        # Fluent mesh
+        self.fluent_btn = pn.widgets.Button(name="Update the boundary conditions and reference values",
+                                            button_type="light", width=380)
+        self.fluent_btn.on_click(lambda e: self.on_fluent_update())
         # AI summary
         self.ai_btn = pn.widgets.Button(name="Write AI summary", button_type="primary", width=200)
         self.ai_btn.on_click(lambda e: self.on_ai_summary())
@@ -166,17 +173,59 @@ class BuildStep:
         msh = os.path.join(app.folder, "fluentInterface", app.case.name + ".msh")
         if not os.path.isfile(msh):
             return self.section("Fluent mesh") + [pn.pane.Markdown("_No Fluent mesh (enable the export and build)._")]
-        zones = fluent_zones(msh)
         notes = ["`fluentInterface/{}.msh` ({:.0f} MB), units m.".format(app.case.name, os.path.getsize(msh) / 1e6)]
-        if any(z["name"] == "inlet" and z["type"] != "velocity-inlet" for z in zones):
-            notes.append("foamMeshToFluent writes `inlet` as **{}**: set it to velocity-inlet in Fluent.".format(
-                next(z["type"] for z in zones if z["name"] == "inlet")))
+        inf, flow = inflow(app.case), app.case.flow
+        velocity = "U = ({:.4g}, 0, {:.4g}) m/s (V = {:g} m/s, angle of attack {:g}°)".format(
+            inf["U"][0], inf["U"][2], flow.U, app.case.simulation.alpha)
+        turbulence = "intensity {:g} %, viscosity ratio {:g} (k = {:.3g} m²/s², omega = {:.3g} 1/s)".format(
+            100 * INTENSITY, VISCOSITY_RATIO, inf["k"], inf["omega"])
+        try:
+            current = convert.is_current(msh, app.case)
+        except ValueError as e:                         # no zone section: not written by foamMeshToFluent
+            current = None
+            notes.append("The boundaries cannot be read: {}.".format(e))
+        if current:
+            notes.append("`inlet` is a velocity-inlet with the inflow of the test run (step 6): " + velocity + ".")
+            notes.append("Turbulence of `inlet` and `outlet` as in the test run (Fluent's defaults): " + turbulence + ".")
+            ref = convert.references(app.case)
+            notes.append("Reference values as in the test run: area {:.4g} m² ({}), length {:.4g} m, velocity {:g} m/s, "
+                         "density {:g} kg/m³.".format(
+                             ref["reference-area"], "half wing" if app.case.dim == "3D" else "chord 1 × width",
+                             ref["reference-length"], ref["reference-velocity"], ref["reference-density"]))
+            if abs(flow.nu / NU_AIR - 1) < 1e-3:
+                notes.append("The viscosity of this case is that of Fluent's default air: the material needs no change.")
+            else:
+                notes.append("Not in the mesh file: the material. Set a kinematic viscosity (viscosity / density) of "
+                             "{:g} m²/s in Fluent for the same Reynolds number (Fluent's default air: {:g}).".format(
+                                 flow.nu, NU_AIR))
+        elif current is False:
+            notes.append("**The boundary conditions or reference values in this file are not those of the current "
+                         "settings** (" + velocity + ", turbulence " + turbulence + "). Update them, or build again.")
         s = checkmesh_summary(app.folder)
         if s and s.get("polyhedra"):
             notes.append("{} polyhedral cells (merged interface beyond the tip, LIMITATIONS_ai.md item 9); Fluent "
                          "reads them.".format(s["polyhedra"]))
-        return self.section("Fluent mesh") + [pn.pane.Markdown("  \n".join(notes)),
-                table(zones, width=500, sizing_mode="fixed")]
+        return (self.section("Fluent mesh") + [pn.pane.Markdown("  \n".join(notes))]
+                + ([self.fluent_btn] if current is False else [])
+                + [table(fluent_zones(msh), width=500, sizing_mode="fixed")])
+
+    def on_fluent_update(self):
+        '''Boundary types, inflow and reference values of the existing .msh, without building again.'''
+        app = self.app
+        msh = os.path.join(app.folder, "fluentInterface", app.case.name + ".msh")
+        if self.running or app.folder in _BUILDING:
+            return app.notify("warning", "The mesh is being built: wait until it has finished")
+        case = copy.deepcopy(app.case)
+        self.fluent_btn.disabled = True
+
+        def done(result, error):
+            self.fluent_btn.disabled = False
+            if error:
+                return app.notify("error", "Fluent mesh not updated: " + str(error))
+            app.notify("success", "Boundary conditions and reference values of the Fluent mesh updated")
+            if app.current_step() is self:
+                app.show_step()
+        app.run_background(lambda: convert.convert(msh, case), done)
 
     # ---------------- quality of the built mesh ---------------- #
     def update_quality(self):

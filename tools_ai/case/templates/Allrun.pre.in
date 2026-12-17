@@ -3,7 +3,8 @@
 #   1. generate_mesh.py      -> output_files/ (blockMesh lists) + system/blockMeshDict
 #   2. blockMesh + checkMesh -> constant/polyMesh (+ quality fields nonOrthoAngle, skewness, aspectRatio,
 #                               wallDistance, cell centres C, sets of flagged cells/faces)
-#   3. foamMeshToFluent      -> fluentInterface/@NAME@.msh   (if enabled in case.json)
+#   3. foamMeshToFluent      -> fluentInterface/@NAME@.msh   (if enabled in case.json), then the boundary types and
+#                               the inflow and reference values of the test run (tools_ai/fluent_conversion/convert.py)
 #   4. ./Allrun.pre --images -> images/: ParaView views (tools_ai/visualization/visualize_mesh.py with
 #                               images.json), then ./Allrun.images if this case has one
 cd "$(dirname "$0")" || exit
@@ -36,6 +37,14 @@ postProcess -func writeCellCentres > log.writeCellCentres 2>&1 && rm -f constant
 if [ "$FLUENT" = "yes" ]; then
     echo "== foamMeshToFluent"
     foamMeshToFluent > log.foamMeshToFluent 2>&1 || { tail -20 log.foamMeshToFluent; exit 1; }
+    echo "== boundary conditions of the Fluent mesh"
+    (   # subshell: the OpenFOAM module stays loaded
+        module purge
+        module load "$PYTHON_MODULE"
+        python "$MSHGEN_DIR/tools_ai/fluent_conversion/convert.py" fluentInterface/@NAME@.msh . \
+            > log.fluentConversion 2>&1
+    ) || { tail -20 log.fluentConversion; exit 1; }
+    cat log.fluentConversion
     ls -l fluentInterface/@NAME@.msh
 fi
 

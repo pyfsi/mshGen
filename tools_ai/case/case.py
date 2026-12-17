@@ -68,10 +68,14 @@ class Domain:
     mesh_level: str = "COARSE"      # refinement level of mshGen's default settings
 
 
+RHO_AIR = 1.225         # density of Fluent's default air (kg/m3), only for the export to Fluent
+NU_AIR = 1.4607e-5      # default kinematic viscosity (m2/s): Fluent's default air, 1.7894e-5 kg/(m s) / RHO_AIR
+
+
 @dataclass
 class Flow:
     U: float = 60.0                 # free-stream velocity (m/s), for y+ estimates
-    nu: float = 1e-5                # kinematic viscosity (m2/s), also written to constant/transportProperties
+    nu: float = NU_AIR              # kinematic viscosity (m2/s), also written to constant/transportProperties
 
 
 @dataclass

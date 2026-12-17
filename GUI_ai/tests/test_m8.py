@@ -148,7 +148,7 @@ def check_hard(c, f):
     assert e2[1] < e2[0] and p1["cells"] >= 0.95 * 0.9 * n, (e2, p1["cells"], n)
     low = plan(hard=["yplus", "growth", "chord", "span"], max_cells=1000, **ranges)     # maximum as a guideline
     assert low[0]["wake"] == 1 and not low[1]["cells"] and all(v for k, v in low[1].items() if k != "cells"), low[1]
-    tight = int(0.8 * low[0]["cells"])                                  # less than the hard targets need
+    tight = int(0.85 * low[0]["cells"])     # less than all hard targets need, enough with one of them released (81 %)
     out = []
     for hard, gives in ((["max_cells", "yplus", "growth"], {"chord", "span"}),
                         (["max_cells", "yplus", "chord", "span"], {"growth"}),

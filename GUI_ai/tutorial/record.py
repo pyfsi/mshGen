@@ -479,8 +479,8 @@ def scenario(r, url, login_png):
     r.shot("Step 5 · checkMesh and flagged cells", "The checkMesh summary and the cells that fail it or have a "
            "lower quality: a table and a top and side view (whole domain or the wing).",
            HAS("Top view (flow downwards)"), also=[HAS("Side view (looking along the span)")], where="above")
-    r.shot("Step 5 · Fluent mesh", "The zones of fluentInterface/tutorial_wing.msh; set <b>inlet</b> to "
-           "velocity-inlet in Fluent.", HAS("pressure-outlet"), where="right")
+    r.shot("Step 5 · Fluent mesh", "The zones of fluentInterface/tutorial_wing.msh; <b>inlet</b> is a "
+           "velocity-inlet with the inflow of the test run (step 6).", HAS("velocity-inlet"), where="right")
     r.do("T.click('Write AI summary')", 4)
     r.shot("Step 5 · AI summary", "<b>Write AI summary</b>: Claude reviews the mesh through Claude Code with your "
            "login (no API key); only technical facts are sent, shown below the button.", BTN("Writing ..."),
@@ -532,9 +532,9 @@ def scenario(r, url, login_png):
     r.shot("Step 6 · Convergence", "The initial residuals and Cl, Cd, Cm; the range of the coefficients leaves out "
            "the first iterations. Hover for values.", HAS("Convergence"), where="above")
     r.shot("Step 6 · y+", "y+ of the solution per wall patch next to the prediction of step 4, and along the "
-           "airfoil at the section.", HAS("y+ of the solution and the prediction"), where="left")
+           "airfoil at a section (choose it; shaded: the buffer layer).", HAS("y+ of the solution and the prediction"), where="left")
     r.shot("Step 6 · Pressure", "Cp along both sides at a section (choose it; red x: reversed flow) and the share of "
-           "the wing with reversed flow.", W_("Section"), also=[HAS("Reversed flow at the wall")], where="right")
+           "the wing with reversed flow.", "T.el(T.find('Section', 'title', 1))", also=[HAS("Reversed flow at the wall")], where="right")
     r.shot("Step 6 · The wing from above", "Cp on both sides of the wing, reversed flow dotted, the section planes "
            "dashed.", HAS("The wing seen from above"), where="above")
     r.shot("Step 6 · Contours", "Cp and the velocity in the section plane around the airfoil.",
